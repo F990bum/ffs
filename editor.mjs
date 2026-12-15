@@ -1,3 +1,5 @@
+import { scanLine } from './lexer.mjs'
+
 // Keep edits in the textarea's native undo history where supported.
 function replaceRange(editor, from, to, text, start, end = start) {
   const direction = editor.selectionDirection
@@ -27,49 +29,63 @@ function selectedLines(editor) {
   return { value, start, end, from, to, block: value.slice(from, to) }
 }
 
+const pairs = new Map([['(', ')'], ['{', '}'], ['"', '"']])
+
 function contextBefore(text, caret) {
-  let inString = false
-  let escaped = false
+  const prefix = text.slice(lineStart(text, caret), caret)
+  const { tokens, mode } = scanLine(prefix)
   let depth = 0
-  for (let i = lineStart(text, caret); i < caret; i++) {
-    const char = text[i]
-    if (escaped) escaped = false
-    else if (inString && char === '\\') escaped = true
-    else if (char === '"') inString = !inString
-    else if (!inString && char === '#') return { inComment: true }
-    else if (!inString && char === '(') depth++
-    else if (!inString && char === ')' && depth > 0) depth--
+  for (const token of tokens) {
+    if (token.kind === '(') depth++
+    if (token.kind === ')' && depth > 0) depth--
   }
-  return { inString, escaped, depth }
+  const escaped = (prefix.match(/\\+$/)?.[0].length ?? 0) % 2 === 1
+  return { prefix, mode, depth, escaped, last: tokens.at(-1)?.kind }
+}
+
+function indentBlock(event, editor, start, end) {
+  const { value } = editor
+  const { prefix, mode, last } = contextBefore(value, start)
+  if (mode !== 'code' && mode !== 'comment') return
+  const indent = prefix.match(/^[ \t]*/)[0]
+  const opening = last === '{'
+  if (!indent && !opening) return
+  const nextLine = '\n' + indent + (opening ? '    ' : '')
+  const suffix = opening && value[end] === '}' ? '\n' + indent : ''
+  event.preventDefault()
+  replaceRange(editor, start, end, nextLine + suffix, start + nextLine.length)
 }
 
 function handlePair(event) {
   if (!event.cancelable || event.isComposing) return
   const editor = event.currentTarget
   const { value, selectionStart: start, selectionEnd: end } = editor
-  const backspace = event.inputType === 'deleteContentBackward'
   const key = event.data
-  if (backspace) {
-    if (start !== end || !start || !['()', '""'].includes(value.slice(start - 1, start + 1))) return
-    const beforePair = contextBefore(value, start - 1)
-    if (beforePair.inComment || beforePair.inString) return
+  if (event.inputType === 'insertLineBreak') return indentBlock(event, editor, start, end)
+  if (event.inputType === 'deleteContentBackward') {
+    const left = value[start - 1]
+    if (start !== end || !pairs.has(left) || pairs.get(left) !== value[start]) return
+    const { mode } = contextBefore(value, start - 1)
+    if (mode === 'comment' || mode === 'string' || (mode === 'format' && left !== '{')) return
     event.preventDefault()
     replaceRange(editor, start - 1, start + 1, '', start - 1)
     return
   }
 
-  if (event.inputType !== 'insertText' || !['(', ')', '"'].includes(key)) return
-  const context = contextBefore(value, start)
-  if (context.inComment || context.escaped) return
-  const closing = context.inString ? '"' : ')'
-  if (start === end && key === closing && value[start] === key && (context.inString || context.depth)) {
+  if (event.inputType !== 'insertText' || !['(', ')', '"', '{', '}'].includes(key)) return
+  const { mode, depth, escaped } = contextBefore(value, start)
+  if (mode === 'comment' || escaped) return
+  const inText = mode === 'string' || mode === 'format'
+  const closing = (key === '"' && inText) || (key === ')' && !inText && depth > 0) ||
+    (key === '}' && mode !== 'string')
+  if (start === end && closing && value[start] === key) {
     event.preventDefault()
     editor.setSelectionRange(start + 1, start + 1)
     return
   }
-  if (context.inString || key === ')') return
+  if (!pairs.has(key) || (inText && !(mode === 'format' && key === '{'))) return
   event.preventDefault()
-  const pair = key + value.slice(start, end) + (key === '(' ? ')' : '"')
+  const pair = key + value.slice(start, end) + pairs.get(key)
   replaceRange(editor, start, end, pair, start + 1, end + 1)
 }
 

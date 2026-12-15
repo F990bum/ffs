@@ -1,35 +1,47 @@
-const keywords = new Set(['rule', 'make', 'type', 'set', 'to', 'undefined'])
-const builtins = new Set(['print', 'ask', 'typeof', 'valueof', 'setclass'])
-const types = new Set(['int', 'float', 'string'])
-const ruleWords = new Set(['memorylimit', 'overflow', 'promote', 'error', 'wrap', 'B', 'KiB', 'MiB'])
+import { builtins, scanLine, types } from './lexer.mjs'
 
-const tokens = /(?<comment>#[^\n]*)|(?<string>"(?:\\[^\n]?|[^"\\\n])*"?)|(?<number>[0-9]+(?:\.[0-9]+)?)|(?<call>[\p{L}_][\p{L}\p{Nd}_]*)(?=[ \t]*\()|(?<word>[\p{L}_][\p{L}\p{Nd}_]*)|(?<opening>\()|(?<closing>\))|(?<newline>\n)|[^\n]/gu
+const ruleWords = new Set(['memorylimit', 'overflow', 'promote', 'error', 'wrap', 'B', 'KiB', 'MiB'])
+const strings = new Set(['literal-string', 'unclosed-string', 'format-start', 'format-text', 'format-end'])
+const plain = new Set(['space', ',', '+', '-', '*', '/', '**', '//', '%', '==', '!=', '<', '>', '<=', '>=', '&&', '||'])
+
+function color(part, inRule, call) {
+  const { kind, value } = part
+  if (strings.has(kind)) return 'string'
+  if (kind === 'comment') return 'comment'
+  if (kind === 'integer' || kind === 'decimal') return 'number'
+  if (kind === 'true' || kind === 'false') return 'boolean'
+  if (builtins.has(kind)) return 'function'
+  if (types.includes(kind)) return call ? 'function' : 'type'
+  if (kind === 'identifier') return inRule && ruleWords.has(value) ? 'type' : 'variable'
+  if (kind === 'invalid' || kind === 'nested-format') return 'unmatched'
+  if (!plain.has(kind)) return 'keyword'
+}
 
 export function* highlight(text) {
-  let depth = 0
-  let inRule = false
-  for (const { 0: token, groups } of text.matchAll(tokens)) {
-    let kind
-    if (groups.newline) {
-      depth = 0
-      inRule = false
-    } else if (groups.comment) {
-      kind = 'comment'
-    } else if (groups.string) {
-      kind = 'string'
-    } else if (groups.number) {
-      kind = 'number'
-    } else if (groups.word || groups.call) {
-      if (token === 'rule') inRule = true
-      if (keywords.has(token)) kind = 'keyword'
-      else if (groups.call || builtins.has(token)) kind = 'function'
-      else if (types.has(token) || (inRule && ruleWords.has(token))) kind = 'type'
-      else kind = 'variable'
-    } else if (groups.opening) {
-      kind = 'bracket-' + depth++ % 3
-    } else if (groups.closing) {
-      kind = depth ? 'bracket-' + --depth % 3 : 'unmatched'
+  let blocks = 0
+  const lines = text.split('\n')
+  for (const [index, line] of lines.entries()) {
+    if (index) yield { token: '\n' }
+    const { tokens } = scanLine(line)
+    let depth = 0
+    let inRule = false
+    for (const [i, part] of tokens.entries()) {
+      const { kind, value } = part
+      let style
+      if (kind === '{') {
+        style = 'bracket-' + blocks++ % 3
+      } else if (kind === '}') {
+        style = blocks ? 'bracket-' + --blocks % 3 : 'unmatched'
+      } else if (kind === '(' || kind === 'insert-open') {
+        style = 'bracket-' + (blocks + depth++) % 3
+      } else if (kind === ')' || kind === 'insert-close') {
+        style = depth ? 'bracket-' + (blocks + --depth) % 3 : 'unmatched'
+      } else {
+        if (kind === 'rule') inRule = true
+        const next = tokens[i + 1]?.kind === 'space' ? tokens[i + 2] : tokens[i + 1]
+        style = color(part, inRule, next?.kind === '(')
+      }
+      yield { token: value, kind: style }
     }
-    yield { token, kind }
   }
 }

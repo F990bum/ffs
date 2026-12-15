@@ -126,7 +126,10 @@ export function convertNumber(input, target, token, errorName = 'ConversionError
     return value('float', data)
   }
   const truncated = Math.trunc(data)
-  if (truncated < minimum || truncated > maximum || !Number.isFinite(truncated)) fail()
+  if (truncated < minimum || truncated > maximum || !Number.isFinite(truncated)) {
+    if (errorName === 'InputError') fail()
+    throw new FFSError('IntegerOverflowError', '명시적 int 변환 결과가 32비트 범위를 벗어났습니다.', token)
+  }
   return value('int', truncated || 0)
 }
 

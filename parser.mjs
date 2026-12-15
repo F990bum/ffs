@@ -1,3 +1,5 @@
+import { scanLine, types } from './lexer.mjs'
+
 export class FFSError extends Error {
   constructor(name, message, location, phase = 'runtime') {
     super(message)
@@ -8,67 +10,60 @@ export class FFSError extends Error {
   }
 }
 
-const types = ['int', 'float', 'string']
-const keywords = new Set([
-  'rule', 'make', 'type', 'set', 'to', 'undefined',
-  'print', 'ask', 'valueof', 'typeof', 'setclass', ...types,
-])
-const lexeme = /[ \t]+|[0-9]+(?:\.[0-9]+)?|[\p{L}_][\p{L}\p{Nd}_]*|\*\*|\/\/|[()+\-*/%,]/uy
-const word = /^[\p{L}_]/u
 const escapes = new Map([['"', '"'], ['\\', '\\'], ['n', '\n'], ['r', '\r'], ['t', '\t']])
+const valueCalls = new Set(['ask', 'valueof', 'typeof', ...types])
+export const comparisons = new Set(['==', '!=', '<', '>', '<=', '>='])
+export const logical = new Set(['&&', 'and', '||', 'or'])
+const precedence = new Map([
+  ['or', 1], ['||', 1], ['and', 2], ['&&', 2],
+  ...Array.from(comparisons, op => [op, 3]),
+  ['+', 4], ['-', 4], ['*', 5], ['/', 5], ['//', 5], ['%', 5], ['**', 7],
+])
 
 function syntax(token, message) {
   throw new FFSError('SyntaxError', message, token, 'compile')
 }
 
-function tokenize(source, line) {
-  const tokens = []
-  let cursor = 0
-  const location = () => ({ line, column: cursor + 1 })
-
-  while (cursor < source.length && source[cursor] !== '#') {
-    const start = location()
-    if (source[cursor] === '"') {
-      cursor++
-      const chunks = []
-      let chunkStart = cursor
-      while (cursor < source.length && source[cursor] !== '"') {
-        if (source[cursor] === '\\') {
-          chunks.push(source.slice(chunkStart, cursor))
-          const slash = location()
-          const decoded = escapes.get(source[++cursor])
-          if (decoded === undefined) syntax(slash, '허용되지 않는 문자열 이스케이프입니다.')
-          chunks.push(decoded)
-          chunkStart = cursor + 1
-        }
-        cursor++
-      }
-      if (cursor === source.length) syntax(start, '문자열을 큰따옴표로 닫아야 합니다.')
-      chunks.push(source.slice(chunkStart, cursor++))
-      tokens.push({ ...start, kind: 'literal-string', value: chunks.join('') })
-      continue
+function decode(token) {
+  const literal = token.kind === 'literal-string'
+  const raw = literal ? token.value.slice(1, -1) : token.value
+  const text = raw.replace(/\\(.)/gu, (escape, char, index) => {
+    if (!escapes.has(char)) {
+      const column = token.column + Number(literal) + Array.from(raw.slice(0, index)).length
+      syntax({ line: token.line, column }, '허용되지 않는 문자열 이스케이프입니다.')
     }
+    return escapes.get(char)
+  })
+  return literal ? text : text.replace(/\{\{|\}\}/g, pair => pair[0])
+}
 
-    lexeme.lastIndex = cursor
-    const match = lexeme.exec(source)
-    if (!match) syntax(start, '해석할 수 없는 문자입니다.')
-    const [value] = match
-    cursor = lexeme.lastIndex
-    if (/^[ \t]/.test(value)) continue
-
-    let kind = value
-    if (/^[0-9]/.test(value)) kind = value.includes('.') ? 'decimal' : 'integer'
-    if (word.test(value) && !keywords.has(value)) kind = 'identifier'
-    tokens.push({ ...start, kind, value })
+function tokenize(source) {
+  const tokens = []
+  const lines = source.replace(/^\uFEFF/, '').split(/\r?\n/)
+  for (const [index, line] of lines.entries()) {
+    const scanned = scanLine(line, index + 1)
+    const parts = scanned.tokens.filter(t => t.kind !== 'space' && t.kind !== 'comment')
+    if (!parts.length) continue
+    if (tokens.at(-2)?.kind === '}' && ['elif', 'else'].includes(parts[0].kind)) tokens.pop()
+    for (const part of parts) {
+      const previous = tokens.at(-1)
+      if (parts[0].kind !== 'rule' && (previous?.kind === 'integer' || previous?.kind === 'decimal') &&
+          part.column === previous.column + previous.value.length && /^[\p{L}_]/u.test(part.value)) {
+        syntax(part, '숫자와 단어 사이를 띄어 쓰세요.')
+      }
+      if (part.kind === 'invalid') syntax(part, '해석할 수 없는 문자입니다.')
+      if (part.kind === 'nested-format') syntax(part, '포맷 문자열 안에 포맷 문자열을 넣을 수 없습니다.')
+      if (part.kind === 'unclosed-string') syntax(part, '문자열을 큰따옴표로 닫아야 합니다.')
+      if (part.kind === 'literal-string' || part.kind === 'format-text') part.value = decode(part)
+      tokens.push(part)
+    }
+    tokens.push({ kind: 'end', line: index + 1, column: scanned.column })
   }
-
-  tokens.push({ ...location(), kind: 'end' })
+  tokens.push({ kind: 'eof', line: lines.length, column: Array.from(lines.at(-1)).length + 1 })
   return tokens
 }
 
-const valueCalls = new Set(['ask', 'valueof', 'typeof', ...types])
-
-class LineParser {
+class Parser {
   constructor(tokens) {
     this.tokens = tokens
     this.index = 0
@@ -91,7 +86,7 @@ class LineParser {
   }
 
   type() {
-    if (!types.includes(this.next.kind)) syntax(this.next, 'int, float, string 중 하나가 필요합니다.')
+    if (!types.includes(this.next.kind)) syntax(this.next, 'int, float, bool, string 중 하나가 필요합니다.')
     return this.take().kind
   }
 
@@ -99,32 +94,63 @@ class LineParser {
     let target
     let expression
     if (this.accept('type')) target = this.type()
-    if (declaration ? this.accept('set') : true) {
+    if (!declaration || this.accept('set')) {
       if (!declaration) this.accept('to')
       expression = this.expression()
     }
     if (!target && this.accept('type')) target = this.type()
-    if (declaration && !expression && this.accept('set')) expression = this.expression()
     return { target, expression }
   }
 
-  statement() {
+  statements(until, inLoop = false) {
+    const statements = []
+    while (this.next.kind !== until) {
+      if (this.next.kind === 'eof') syntax(this.next, '블록을 }로 닫아야 합니다.')
+      statements.push(this.statement(inLoop))
+      if (this.next.kind !== '}') this.expect('end', '같은 블록의 문장은 줄바꿈으로 구분하세요.')
+    }
+    return statements
+  }
+
+  block(inLoop) {
+    this.expect('{', '제어문과 같은 줄에 {가 필요합니다.')
+    this.accept('end')
+    const body = this.statements('}', inLoop)
+    this.expect('}')
+    return body
+  }
+
+  branch(token, inLoop) {
+    const arms = []
+    while (true) {
+      const condition = this.expression()
+      if (this.accept('then')) this.expect('run', 'then 다음에는 run이 필요합니다.')
+      arms.push({ condition, body: this.block(inLoop) })
+      if (this.accept('elif')) continue
+      if (!this.accept('else')) break
+      if (this.accept('if')) continue
+      arms.push({ body: this.block(inLoop) })
+      break
+    }
+    return { token, kind: 'if', arms }
+  }
+
+  statement(inLoop) {
     const token = this.take()
-    let statement
-    switch (token.kind) {
+    const kind = token.kind
+    switch (kind) {
       case 'make':
       case 'set': {
         const name = this.expect('identifier', '변수명이 필요합니다.')
-        statement = { token, kind: token.kind, name, ...this.clauses(token.kind === 'make') }
-        break
+        return { token, kind, name, ...this.clauses(kind === 'make') }
       }
       case 'setclass': {
         this.expect('(')
         const name = this.expect('identifier', '변수명이 필요합니다.')
         this.expect(',')
-        statement = { token, kind: token.kind, name, target: this.type() }
+        const target = this.type()
         this.expect(')')
-        break
+        return { token, kind, name, target }
       }
       case 'print': {
         this.expect('(')
@@ -134,34 +160,60 @@ class LineParser {
           while (this.accept(','))
         }
         this.expect(')')
-        statement = { token, kind: token.kind, args }
-        break
+        return { token, kind, args }
       }
+      case 'if':
+        return this.branch(token, inLoop)
+      case 'repeat': {
+        const expression = this.next.kind === '{' ? undefined : this.expression()
+        const times = Boolean(this.accept('times'))
+        return { token, kind, expression, times, body: this.block(true) }
+      }
+      case 'continue':
+      case 'break':
+        if (!inLoop) syntax(token, kind + '는 repeat 블록 안에서만 쓸 수 있습니다.')
+        return { token, kind }
+      case 'rule':
+        throw new FFSError('RuleError', '실행 규칙은 파일 맨 앞에만 쓸 수 있습니다.', token, 'compile')
       default:
-        syntax(token, 'make, set, print 또는 setclass 문장이 필요합니다.')
+        syntax(token, '문장이 필요합니다. 키워드와 중괄호 위치를 확인하세요.')
     }
-    this.expect('end', '문장 끝에 예상하지 못한 토큰이 있습니다.')
-    return statement
   }
 
-  expression(precedence = 0) {
-    const operators = { '+': 1, '-': 1, '*': 2, '/': 2, '//': 2, '%': 2, '**': 4 }
+  expression(minimum = 1) {
     let left
     if (this.next.kind === '+' || this.next.kind === '-') {
       const token = this.take()
-      left = { kind: 'unary', token, operand: this.expression(3) }
+      left = { kind: 'unary', token, operand: this.expression(6) }
     } else {
       left = this.atom()
     }
 
-    let level = operators[this.next.kind]
-    while (level !== undefined && level >= precedence) {
+    let level = precedence.get(this.next.kind)
+    while (level >= minimum) {
       const token = this.take()
-      const right = this.expression(level + (token.kind === '**' ? 0 : 1))
+      const right = this.expression(token.kind === '**' ? level : level + 1)
       left = { kind: 'binary', token, left, right }
-      level = operators[this.next.kind]
+      if (comparisons.has(token.kind) && comparisons.has(this.next.kind)) {
+        syntax(this.next, '비교식을 이어 쓰려면 and 또는 &&로 연결하세요.')
+      }
+      level = precedence.get(this.next.kind)
     }
     return left
+  }
+
+  format(token) {
+    const parts = []
+    while (!this.accept('format-end')) {
+      if (this.next.kind === 'format-text') {
+        parts.push(this.take())
+      } else {
+        this.expect('insert-open', '포맷 문자열을 큰따옴표로 닫아야 합니다.')
+        parts.push(this.expression())
+        this.expect('insert-close', '삽입식을 }로 닫아야 합니다.')
+      }
+    }
+    return { kind: 'format', token, parts }
   }
 
   atom() {
@@ -171,7 +223,10 @@ class LineParser {
       this.expect(')')
       return { kind: 'group', token, expression }
     }
-    if (['integer', 'decimal', 'literal-string', 'identifier'].includes(token.kind)) return this.take()
+    if (this.accept('format-start')) return this.format(token)
+    if (['integer', 'decimal', 'literal-string', 'identifier', 'true', 'false'].includes(token.kind)) {
+      return this.take()
+    }
     if (!valueCalls.has(token.kind)) syntax(token, '식이 필요합니다.')
     this.take()
     this.expect('(')
@@ -209,25 +264,16 @@ function parseRule(tokens, rules, seen) {
 export function parse(source) {
   const rules = { overflow: 'promote', memorylimit: 64 * 1048576 }
   const seen = new Set()
-  const statements = []
-  const lines = source.replace(/^\uFEFF/, '').split(/\r?\n/)
-  for (const [index, line] of lines.entries()) {
-    const tokens = tokenize(line, index + 1)
-    if (tokens[0].kind === 'end') continue
-    if (tokens[0].kind === 'rule') {
-      if (statements.length) {
-        throw new FFSError('RuleError', '실행 규칙은 첫 실행문 앞에만 쓸 수 있습니다.', tokens[0], 'compile')
-      }
-      parseRule(tokens, rules, seen)
-    } else {
-      try {
-        statements.push(new LineParser(tokens).statement())
-      } catch (error) {
-        if (!(error instanceof RangeError)) throw error
-        syntax(tokens[0], '식이 너무 깊게 중첩되었습니다.')
-      }
-    }
+  const parser = new Parser(tokenize(source))
+  while (parser.next.kind === 'rule') {
+    const from = parser.index
+    while (!parser.accept('end')) parser.take()
+    parseRule(parser.tokens.slice(from, parser.index), rules, seen)
   }
-  return { rules, statements }
+  try {
+    return { rules, statements: parser.statements('eof') }
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    syntax(parser.next, '식이나 블록이 너무 깊게 중첩되었습니다.')
+  }
 }
-

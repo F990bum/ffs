@@ -1,140 +1,48 @@
-import { FFSError, parse } from './parser.mjs'
+import { FFSError, comparisons, logical, parse } from './parser.mjs'
 import {
   calculate, checkedFloat, convertNumber, formatValue, inputNumber,
   integerLiteral, numericTypes, signedNumber, value,
 } from './numbers.mjs'
+import {
+  accepts, binaryTypeError, checkCondition, checkName, checkRepeat,
+  location, operationTypes, typeError, validate,
+} from './semantics.mjs'
 
 export { FFSError }
-const allTypes = [...numericTypes, 'string']
 const defaultMemory = 64 * 1048576
-const isAsk = node => node?.kind === 'call' && node.token.kind === 'ask'
-const location = node => node.token ?? node
 
-function typeError(token, phase, message) {
-  throw new FFSError('TypeError', message, token, phase)
-}
-
-function checkName(bindings, name, phase) {
-  if (!bindings.has(name.value)) {
-    throw new FFSError('NameError', '선언되지 않은 변수 ' + name.value + '입니다.', name, phase)
+function booleanValue(input, token, errorName = 'ConversionError') {
+  if (input.type === 'bool') return input
+  if (input.type === 'int' && accepts('bool', 'int', input.data)) return value('bool', input.data === 1)
+  if (input.type === 'string') {
+    if (input.data === 'true' || input.data === '1') return value('bool', true)
+    if (input.data === 'false' || input.data === '0') return value('bool', false)
   }
-  return bindings.get(name.value)
+  throw new FFSError(errorName, 'bool에는 true, false, 정수 1 또는 0이 필요합니다.', token)
 }
 
-function accepts(target, actual) {
-  return target === actual || (target === 'float' && actual === 'int')
-}
-
-function operationTypes(operator, left, right, policy) {
-  if (left === 'string' || right === 'string') {
-    if (operator === '+' && left === right) return ['string']
-    if (operator === '*' && (left === 'int' || right === 'int')) return ['string']
-    return []
+function compareStrings(a, b) {
+  let index = 0
+  while (index < a.length && index < b.length) {
+    const left = a.codePointAt(index)
+    const right = b.codePointAt(index)
+    if (left !== right) return left - right
+    index += left > 0xffff ? 2 : 1
   }
-  if (operator === '/' || left === 'float' || right === 'float') return ['float']
-  if (operator === '**' || (policy === 'promote' && operator !== '%')) return numericTypes
-  return ['int']
+  return a.length - b.length
 }
 
-function binaryTypeError(token, phase) {
-  typeError(token, phase, token.kind + ' 연산에 사용할 수 없는 자료형 조합입니다.')
-}
-
-const abstract = (types, constant) => ({ types, constant })
-const known = constant => abstract([constant.type], constant)
-
-function inferNumber(compute, possible) {
-  try {
-    return known(compute())
-  } catch (error) {
-    if (error instanceof FFSError && error.phase === 'runtime') return abstract(possible)
-    throw error
-  }
-}
-
-function infer(node, bindings, policy, askTarget) {
-  const token = location(node)
-  switch (node.kind) {
-    case 'integer':
-      return inferNumber(() => integerLiteral(node.value, policy, token), numericTypes)
-    case 'decimal':
-      return inferNumber(() => checkedFloat(Number(node.value), token), ['float'])
-    case 'literal-string':
-      return abstract(['string'])
-    case 'identifier':
-      return checkName(bindings, node, 'compile').expression ?? abstract(allTypes)
-    case 'group':
-      return infer(node.expression, bindings, policy)
-    case 'unary': {
-      if (node.operand.kind === 'integer') {
-        return inferNumber(() => integerLiteral(token.kind + node.operand.value, policy, token), numericTypes)
-      }
-      const operand = infer(node.operand, bindings, policy)
-      const possible = operand.types.filter(type => numericTypes.includes(type))
-      if (!possible.length) typeError(token, 'compile', '단항 부호에는 숫자가 필요합니다.')
-      if (operand.constant) return inferNumber(() => signedNumber(operand.constant, token, policy), possible)
-      if (token.kind === '-' && policy === 'promote' && possible.includes('int')) return abstract(numericTypes)
-      return abstract(possible)
-    }
-    case 'binary': {
-      const left = infer(node.left, bindings, policy)
-      const right = infer(node.right, bindings, policy)
-      const possible = new Set(left.types.flatMap(a =>
-        right.types.flatMap(b => operationTypes(token.kind, a, b, policy))))
-      if (!possible.size) binaryTypeError(token, 'compile')
-      if (left.constant && right.constant) {
-        return inferNumber(() => calculate(left.constant, right.constant, token, policy), [...possible])
-      }
-      return abstract([...possible])
-    }
-    case 'call': {
-      if (token.kind === 'typeof') {
-        if (node.argument.kind === 'identifier') checkName(bindings, node.argument, 'compile')
-        else infer(node.argument, bindings, policy)
-        return abstract(['string'])
-      }
-      const argument = node.argument && infer(node.argument, bindings, policy)
-      if (token.kind === 'valueof') return argument
-      if (token.kind === 'ask') {
-        if (argument && !argument.types.includes('string')) {
-          typeError(token, 'compile', 'ask 안내에는 문자열이 필요합니다.')
-        }
-        return abstract(askTarget ? [askTarget] : allTypes)
-      }
-      return abstract([token.kind])
-    }
-  }
-}
-
-function validate(statements, policy) {
-  const bindings = new Map()
-  for (const statement of statements) {
-    const { kind, token, name, target, expression, args } = statement
-    if (kind === 'print') {
-      for (const arg of args) infer(arg, bindings, policy)
-      continue
-    }
-    if (kind === 'make' && bindings.has(name.value)) {
-      throw new FFSError('RedeclarationError', '이미 선언된 변수입니다.', name, 'compile')
-    }
-    const previous = kind === 'make' ? undefined : checkName(bindings, name, 'compile')
-    if (!expression && kind === 'make') {
-      bindings.set(name.value, { pending: target })
-      continue
-    }
-    if (kind === 'setclass') {
-      bindings.set(name.value, { expression: abstract([target]) })
-      continue
-    }
-    const goal = target ?? previous?.pending
-    const inferred = infer(expression, bindings, policy, goal)
-    if (goal && !inferred.types.some(type => accepts(goal, type))) {
-      typeError(token, 'compile', goal + ' 형에 대입할 수 없는 식입니다.')
-    }
-    const result = goal
-      ? abstract([goal], inferred.constant && value(goal, inferred.constant.data))
-      : inferred
-    bindings.set(name.value, { expression: result })
+function compare(left, right, operator) {
+  if (operator === '==') return left.data === right.data
+  if (operator === '!=') return left.data !== right.data
+  const order = left.type === 'string'
+    ? compareStrings(left.data, right.data)
+    : left.data - right.data
+  switch (operator) {
+    case '<': return order < 0
+    case '<=': return order <= 0
+    case '>': return order > 0
+    case '>=': return order >= 0
   }
 }
 
@@ -213,6 +121,7 @@ class Runtime {
   constructor(program, io) {
     this.bindings = new Map()
     this.io = io
+    this.nextYield = performance.now() + 16
     this.policy = program.rules.overflow
     this.memory = new StringMemory(Math.min(program.rules.memorylimit, io.memoryLimit ?? defaultMemory))
   }
@@ -228,15 +137,19 @@ class Runtime {
       if (input.type === 'string') return this.memory.retain(input)
       return this.memory.fromText(formatValue(input), token)
     }
+    if (target === 'bool') return booleanValue(input, token)
     return convertNumber(input, target, token)
   }
 
   async evaluate(node, askTarget) {
     const token = location(node)
     switch (node.kind) {
+      case 'true':
+      case 'false': return value('bool', node.kind === 'true')
       case 'integer': return integerLiteral(node.value, this.policy, token)
       case 'decimal': return checkedFloat(Number(node.value), token)
       case 'literal-string': return this.memory.fromText(node.value, token)
+      case 'format': return this.format(node)
       case 'identifier': return this.readVariable(node)
       case 'group': return this.evaluate(node.expression)
       case 'unary': {
@@ -245,29 +158,62 @@ class Runtime {
         }
         const operand = await this.evaluate(node.operand)
         try {
-          if (operand.type === 'string') typeError(token, 'runtime', '단항 부호에는 숫자가 필요합니다.')
+          if (!numericTypes.includes(operand.type)) typeError(token, 'runtime', '단항 부호에는 숫자가 필요합니다.')
           return signedNumber(operand, token, this.policy)
         } finally {
           this.memory.release(operand)
         }
       }
-      case 'binary': {
-        const left = await this.evaluate(node.left)
-        let right
-        try {
-          right = await this.evaluate(node.right)
-          const possible = operationTypes(token.kind, left.type, right.type, this.policy)
-          if (!possible.length) binaryTypeError(token, 'runtime')
-          return possible.includes('string')
-            ? this.memory.operate(left, right, token)
-            : calculate(left, right, token, this.policy)
-        } finally {
-          this.memory.release(left)
-          this.memory.release(right)
-        }
-      }
+      case 'binary': return this.binary(node)
       case 'call': return this.call(node, askTarget)
     }
+  }
+
+  async binary({ left, right, token }) {
+    const a = await this.evaluate(left)
+    let b
+    try {
+      const operator = token.kind
+      if (logical.has(operator)) {
+        if (a.type !== 'bool') binaryTypeError(token, 'runtime')
+        const conjunction = operator === '&&' || operator === 'and'
+        if (a.data !== conjunction) return a
+        b = await this.evaluate(right)
+        if (b.type !== 'bool') binaryTypeError(token, 'runtime')
+        return b
+      }
+      b = await this.evaluate(right)
+      const possible = operationTypes(operator, a.type, b.type, this.policy)
+      if (!possible.length) binaryTypeError(token, 'runtime')
+      if (comparisons.has(operator)) return value('bool', compare(a, b, operator))
+      if (possible.includes('string')) return this.memory.operate(a, b, token)
+      return calculate(a, b, token, this.policy)
+    } finally {
+      this.memory.release(a)
+      this.memory.release(b)
+    }
+  }
+
+  async format({ parts, token }) {
+    // Reserve each segment as it is produced. Later insertions see the bytes
+    // already committed to this result, without allocating intermediate joins.
+    const chunks = []
+    let size = 0
+    try {
+      for (const part of parts) {
+        const item = part.kind === 'format-text' ? undefined : await this.evaluate(part)
+        const text = item ? formatValue(item) : part.value
+        const bytes = item?.size ?? utf8Size(text, this.memory.remaining)
+        this.memory.release(item)
+        this.memory.check(bytes, location(part))
+        this.memory.used += bytes
+        size += bytes
+        chunks.push(text)
+      }
+    } finally {
+      this.memory.used -= size
+    }
+    return this.memory.create(size, token, () => chunks.join(''))
   }
 
   async call({ token, argument }, askTarget) {
@@ -287,6 +233,8 @@ class Runtime {
           if (line == null) throw new FFSError('InputError', '입력 스트림이 끝났습니다.', token)
           const raw = line.replace(/\r?\n$/, '')
           checkInput(utf8Size(raw, this.memory.remaining))
+          if (askTarget === 'bool') return booleanValue(value('string', raw), token, 'InputError')
+          if (!askTarget && (raw === 'true' || raw === 'false')) return value('bool', raw === 'true')
           return inputNumber(raw, askTarget, token, this.policy) ?? this.memory.fromText(raw, token)
         }
         default: return this.convert(input, token.kind, token)
@@ -296,8 +244,69 @@ class Runtime {
     }
   }
 
+  async guard(condition) {
+    const result = await this.evaluate(condition)
+    this.memory.release(result)
+    checkCondition(condition, [result.type], 'runtime')
+    return result.data
+  }
+
+  async repeat(statement) {
+    const { expression, body } = statement
+    let remaining = Infinity
+    let conditional = false
+    if (expression) {
+      const first = await this.evaluate(expression)
+      this.memory.release(first)
+      checkRepeat(statement, [first.type], 'runtime')
+      conditional = first.type === 'bool'
+      if (conditional && !first.data) return
+      if (!conditional) {
+        if (first.data < 0) throw new FFSError('DomainError', '반복 횟수는 음수일 수 없습니다.', location(expression))
+        remaining = first.data
+      }
+    }
+    while (remaining > 0) {
+      // Let timers and the playground's stop button run even in an empty loop.
+      if (performance.now() >= this.nextYield) {
+        await new Promise(resolve => setTimeout(resolve, 0))
+        this.nextYield = performance.now() + 16
+      }
+      this.io.signal?.throwIfAborted()
+      const control = await this.block(body)
+      if (control === 'break') break
+      remaining--
+      if (conditional && !await this.guard(expression)) break
+    }
+  }
+
+  async block(statements) {
+    const locals = []
+    try {
+      for (const statement of statements) {
+        this.io.signal?.throwIfAborted()
+        const control = await this.execute(statement)
+        if (statement.kind === 'make') locals.push(statement.name.value)
+        if (control) return control
+      }
+    } finally {
+      for (const name of locals) {
+        this.memory.release(this.bindings.get(name).item)
+        this.bindings.delete(name)
+      }
+    }
+  }
+
   async execute(statement) {
     const { kind, token, args, name, expression, target } = statement
+    if (kind === 'break' || kind === 'continue') return kind
+    if (kind === 'repeat') return this.repeat(statement)
+    if (kind === 'if') {
+      for (const arm of statement.arms) {
+        if (!arm.condition || await this.guard(arm.condition)) return this.block(arm.body)
+      }
+      return
+    }
     if (kind === 'print') {
       const items = []
       try {
@@ -329,13 +338,14 @@ class Runtime {
     }
 
     const goal = target ?? previous?.pending
-    const evaluated = await this.evaluate(expression, isAsk(expression) ? goal : undefined)
+    const evaluated = await this.evaluate(expression, goal)
     let item = evaluated
-    if (goal && !accepts(goal, evaluated.type)) {
+    if (goal && !accepts(goal, evaluated.type, evaluated.data)) {
       this.memory.release(evaluated)
       typeError(token, 'runtime', goal + ' 형에 ' + evaluated.type + ' 값을 대입할 수 없습니다.')
     }
     if (goal === 'float' && evaluated.type === 'int') item = value('float', evaluated.data)
+    if (goal === 'bool' && evaluated.type === 'int') item = value('bool', evaluated.data === 1)
     this.bindings.set(name.value, { item })
     this.memory.release(previous?.item)
   }
@@ -350,8 +360,5 @@ export function compile(source) {
 export async function run(source, io = {}) {
   const program = compile(source)
   const runtime = new Runtime(program, io)
-  for (const statement of program.statements) {
-    await runtime.execute(statement)
-  }
+  await runtime.block(program.statements)
 }
-

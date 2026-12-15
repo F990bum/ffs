@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { run } from './interpreter.mjs'
+import { highlight } from './highlight.mjs'
 
 function outputOf(source, inputs = [], options = {}) {
   let output = ''
@@ -33,10 +34,38 @@ const conformance = [
   ['print()\nprint("끝")', '\n끝\n'],
   ['make a type int\nset a to "1"', { name: 'TypeError', phase: 'compile' }],
   ['make a type int set 5\nset a "1"\nprint(typeof(a))', 'string\n'],
+  ['make a type bool set 1\nprint(a)', 'true\n'],
+  ['make a set 0\nsetclass(a, bool)\nprint(a, typeof(a))', 'false bool\n'],
+  ['print(bool("false"), bool(1))', 'false true\n'],
+  ['make a type bool set "true"', { name: 'TypeError', phase: 'compile' }],
+  ['if (true) then run { print(3) }', '3\n'],
+  ['if () {}', { name: 'SyntaxError', phase: 'compile' }],
+  ['if (1) {}', { name: 'TypeError', phase: 'compile', line: 1, column: 5 }],
+  ['print(false && 1 / 0 > 0)', 'false\n'],
+  ['print(true or bool(ask()))', 'true\n'],
+  ['if false {} elif true { print(1) } else { print(2) }', '1\n'],
+  ['make n set 2\nrepeat n times { set n to n + 1 }\nprint(n)', '4\n'],
+  ['make n set 2\nrepeat (n > 0) { set n n - 1 }\nprint(n)', '0\n'],
+  ['repeat 2 { repeat { break }\nprint(1) }', '1\n1\n'],
+  ['repeat 3 { continue\nprint(0) }', ''],
+  ['break', { name: 'SyntaxError', phase: 'compile' }],
+  ['make a set 7\nprint(f"{{{a}}}")', '{7}\n'],
+  ['print(f"{}")', { name: 'SyntaxError', phase: 'compile' }],
+  ['repeat true times {}', { name: 'TypeError', phase: 'compile' }],
+  ['print(true or false and false)', 'true\n'],
+  ['make a set 0\nif (a != 0 && 100 / a > 5) {} else { print("OK") }', 'OK\n'],
+  ['if 1 {}', { name: 'TypeError', phase: 'compile' }],
+  ['if 0 {}', { name: 'TypeError', phase: 'compile' }],
+  ['if (0) {}', { name: 'TypeError', phase: 'compile' }],
+  ['make a type bool set 1\nif a { print("OK") }', 'OK\n'],
+  ['make a type bool set 0\nif a { print("X") }', ''],
+  ['make a type bool set 1\nset a 1\nif a {}', { name: 'TypeError', phase: 'compile' }],
+  ['repeat 1 { print("한 번") }', '한 번\n'],
+  ['if false {} else if 0 {}', { name: 'TypeError', phase: 'compile' }],
 ]
 
 for (const [index, [source, expected, inputs]] of conformance.entries()) {
-  test('명세 10절 · ' + String(index + 1).padStart(2, '0'), async () => {
+  test('v0.2 부록 B · ' + String(index + 1).padStart(2, '0'), async () => {
     const result = outputOf(source, inputs)
     if (typeof expected === 'string') assert.equal(await result, expected)
     else await assert.rejects(result, expected)
@@ -100,4 +129,123 @@ test('유니코드 변수명, CRLF, 문자열 탈출, 규칙과 예약어 검사
     'make print', 'print(.5)', 'print(1e2)', 'print("\\q")', 'print(1); print(2)',
     'make a type int type float', 'make a set 1 set 2', 'print(string)',
   ]) await assert.rejects(outputOf(source), { name: 'SyntaxError', phase: 'compile' })
+})
+
+test('bool 대입과 명시적 변환, 입력의 판별 순서', async () => {
+  assert.equal(await outputOf('print(bool(true), bool(0), bool("1"), bool("0"), int(true), float(false), string(false))'),
+    'true false true false 1 0.0 false\n')
+  assert.equal(await outputOf('make a type bool\nset a 1\nprint(a)\nset a 1\nprint(typeof(a))'), 'true\nint\n')
+  assert.equal(await outputOf('print(typeof(ask()), typeof(ask()), typeof(ask()), typeof(ask()))',
+    ['true', '0', 'false', 'false ']), 'bool int bool string\n')
+  assert.equal(await outputOf('make a type bool set ask()\nmake s type string set ask()\nprint(a, typeof(s))',
+    ['1', 'true']), 'true string\n')
+  await assert.rejects(outputOf('make a type bool set ask()', ['01']), { name: 'InputError' })
+  await assert.rejects(outputOf('make a type bool set ask()', ['True']), { name: 'InputError' })
+  await assert.rejects(outputOf('make a type bool set 2'), { name: 'TypeError', phase: 'compile' })
+  await assert.rejects(outputOf('make a type bool set 1.0'), { name: 'TypeError', phase: 'compile' })
+  for (const raw of ['2', '1.0', '" true"', '"True"', '""']) {
+    await assert.rejects(outputOf('print(bool(' + raw + '))'), { name: 'ConversionError' })
+  }
+  for (const policy of ['promote', 'error', 'wrap']) {
+    await assert.rejects(outputOf('rule overflow ' + policy + '\nprint(int("2147483648"))'),
+      { name: 'IntegerOverflowError' })
+  }
+})
+
+test('비교는 코드 포인트 순서를 사용하고 bool 산술과 연쇄 비교를 거부한다', async () => {
+  assert.equal(await outputOf('print(1 == 1.0, "😀" > "Ａ", "ㄱ" < "ㄱㄴ", true != false, 1+2*3>=7 && false || true)'),
+    'true true true true true\n')
+  for (const expr of ['true < false', '1 == true', '1 != "1"', 'true+1', '-false', 'true*""', 'false && 1']) {
+    await assert.rejects(outputOf('print(' + expr + ')'), { name: 'TypeError', phase: 'compile' })
+  }
+  await assert.rejects(outputOf('print(1 < 2 == 3)'), { name: 'SyntaxError' })
+  await assert.rejects(outputOf('print("🥔", missing)'), { name: 'NameError', column: 12 })
+})
+
+test('실행 전 검사와 입력 의존 조건, 조건식의 단락 평가', async () => {
+  for (const source of [
+    'if false {print(1 + true)}', 'if (3 / 2) {}', 'if true {} elif "x" {}',
+    'repeat 0 {print(true or 0)}', 'if false {print(f"{true + 1}")}',
+  ]) {
+    await assert.rejects(run('print(0)\n' + source, {write: () => assert.fail('early output')}),
+      { name: 'TypeError', phase: 'compile' })
+  }
+  const conditional = 'make a set ask()\nif a {print("OK")}'
+  assert.equal(await outputOf(conditional, ['true']), 'OK\n')
+  await assert.rejects(outputOf(conditional, ['1']), { name: 'TypeError', phase: 'runtime', line: 2 })
+  assert.equal(await outputOf('print(false and bool(ask()), true || bool(ask()), true && ask(), false or ask())',
+    ['true', 'false']), 'false true true false\n')
+  assert.equal(await outputOf('if false {} # 끝\n\n# 주석\nelse if true then run {print(1)}\nelif ask() {} else {}'), '1\n')
+  assert.equal(await outputOf('if true {} elif ask() {}'), '')
+})
+
+test('지역 변수와 제어 이동에 따라 메모리를 해제하고 바깥 대입은 보존한다', async () => {
+  const source = [
+    'rule memorylimit 3 B', 'make n set 0', 'repeat 6 {',
+    '  make a set "감"', '  set n n+1', '  if n < 3 { continue }', '  break', '}',
+    'if true {make a set "자"\nprint(n, a)}', 'make a set "튀"', 'print(a)',
+  ].join('\n')
+  assert.equal(await outputOf(source), '3 자\n튀\n')
+  await assert.rejects(outputOf('make n\nif false {make n}'), { name: 'RedeclarationError', phase: 'compile' })
+  await assert.rejects(outputOf('repeat 2 {make local}\nprint(local)'), { name: 'NameError', phase: 'compile' })
+  assert.equal(await outputOf('make a\nif true {make s set "x"\nset a s}\nprint(a)'), 'x\n')
+})
+
+test('반복 시작 형을 고정하고 제어 이동 뒤에 조건을 한 번씩 다시 검사한다', async () => {
+  assert.equal(await outputOf('repeat ask() { print(1)\ncontinue }\nprint(ask())',
+    ['true', 'true', 'false', '끝']), '1\n1\n끝\n')
+  assert.equal(await outputOf('repeat ask() { print(ask()) }', ['2', 'a', 'b']), 'a\nb\n')
+  assert.equal(await outputOf('repeat (0) { print(1) }\nrepeat false { print(2) }'), '')
+  await assert.rejects(outputOf('repeat -1 {}'), { name: 'DomainError' })
+  await assert.rejects(outputOf('make a set true\nrepeat a {set a 1}'), { name: 'TypeError', phase: 'runtime' })
+  await assert.rejects(outputOf('repeat 1.0 {}'), { name: 'TypeError', phase: 'compile' })
+  await assert.rejects(outputOf('repeat ask() times {}', ['true']), { name: 'TypeError', phase: 'runtime' })
+  const controller = new AbortController()
+  const infinite = run('repeat {}', { signal: controller.signal })
+  setTimeout(() => controller.abort(), 0)
+  await assert.rejects(infinite, { name: 'AbortError' })
+})
+
+test('분기와 반복이 끝난 뒤에는 도달 가능한 변수 상태를 검사한다', async () => {
+  const source = 'make x set true\nif ask() {set x 0}\nif x {print(1)}'
+  assert.equal(await outputOf(source, ['false']), '1\n')
+  await assert.rejects(outputOf(source, ['true']), { name: 'TypeError', phase: 'runtime' })
+  assert.equal(await outputOf('make a set 3\nrepeat 3 {set a a-1}\nmake b type bool set a\nprint(b)'), 'false\n')
+  const first = 'make a type bool\nif ask() {set a true}\nset a 1\nprint(typeof(a))'
+  assert.equal(await outputOf(first, ['true']), 'int\n')
+  assert.equal(await outputOf(first, ['false']), 'bool\n')
+})
+
+test('포맷 문자열은 식을 한 번씩 순서대로 평가하고 완성 시점의 값을 저장한다', async () => {
+  const program = [
+    'make a set 7', 'make s set f"{{a}} = {{{a}}}, {ask()}-{ask()}, {a>0}, {a/1}"',
+    'set a 100', 'print(s)', 'print(f"{string("}")} {int("007")} #", "{a}")',
+  ].join('\n')
+  assert.equal(await outputOf(program, ['x', 'y']), '{a} = {7}, x-y, true, 7.0\n} 7 # {a}\n')
+  assert.equal(await outputOf('rule memorylimit 4 B\nprint(f"감{1}")'), '감1\n')
+  await assert.rejects(outputOf('rule memorylimit 3 B\nprint(f"감{1}")'), { name: 'MemoryLimitError' })
+  await assert.rejects(outputOf('print(f"{x}")'), { name: 'NameError', phase: 'compile' })
+})
+
+test('블록 경계, 삽입식, 예약어 및 줄 단위 문법 검사', async () => {
+  for (const source of [
+    'make repeat', 'make true', 'continue', 'if true {break}', 'if true\n{}',
+    'if true then {}', 'if true {} else {} else {}', 'if true { print(1) print(2) }',
+    'if true {} print(2)', 'if true {', '}', 'repeat times {}', 'print(\ntrue)',
+    'print(f"{a")', 'print(f"}")', 'print(f"{1:2}")', 'print(f"{f"x"}")', 'print(f"abc)',
+    'print(f "{}")', 'print(bool())', 'make a set 1 type bool type bool', 'repeat 2times {}',
+  ]) await assert.rejects(outputOf(source), { name: 'SyntaxError', phase: 'compile' }, source)
+  await assert.rejects(outputOf('if false {rule overflow error}'), { name: 'RuleError' })
+  assert.equal(await outputOf('make f set 2\r\nif f == 2 {\r\nprint(f)\r\n}'), '2\n')
+})
+
+test('편집기는 여러 줄 블록과 보간식 괄호를 짝짓고 입력 중인 문자열도 보존한다', () => {
+  const source = 'if true {\n    print(f"{{#}} {int(수량)}") # }\n}\nprint(f"{아직'
+  const tokens = [...highlight(source)]
+  assert.equal(tokens.map(t => t.token).join(''), source)
+  const brackets = tokens.filter(t => t.kind?.startsWith('bracket-'))
+  assert.deepEqual(brackets.slice(0, 4).map(t => t.kind), brackets.slice(4, 8).reverse().map(t => t.kind))
+  assert.equal(tokens.find(t => t.token === '수량').kind, 'variable')
+  assert.equal(tokens.find(t => t.token === 'int').kind, 'function')
+  assert.equal(tokens.find(t => t.token === '# }').kind, 'comment')
 })

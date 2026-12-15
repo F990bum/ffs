@@ -5,9 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="description" content="French Fry Simulator 언어로 코드를 작성하고 실행하세요.">
-  <title>FFS · French Fry Simulator</title>
-  <link rel="stylesheet" href="./style.css?v=syntax-colors">
-  <script type="module" src="./playground.mjs?v=editor-pairs"></script>
+  <title>FFS v0.2 · French Fry Simulator</title>
+  <link rel="stylesheet" href="./style.css?v=0.2">
+  <script type="importmap">
+    {
+      "imports": {
+        "./interpreter.mjs": "./interpreter.mjs?v=0.2",
+        "./editor.mjs": "./editor.mjs?v=0.2",
+        "./highlight.mjs": "./highlight.mjs?v=0.2",
+        "./parser.mjs": "./parser.mjs?v=0.2",
+        "./numbers.mjs": "./numbers.mjs?v=0.2"
+      }
+    }
+  </script>
+  <script type="module" src="./playground.mjs?v=0.2"></script>
 </head>
 <body>
   <main>
@@ -15,7 +26,7 @@
       <span class="mark">FFS</span>
       <div>
         <h1>French Fry Simulator</h1>
-        <p>FFS v0.1 플레이그라운드</p>
+        <p>FFS v0.2 플레이그라운드</p>
       </div>
       <a href="https://github.com/F990bum/ffs/blob/main/specification.md">언어 명세</a>
     </header>
@@ -28,11 +39,15 @@
             <select id="examples">
               <option value="" selected disabled>예제</option>
               <option value="order">감자튀김 주문 계산기</option>
+              <option value="loop">반복과 홀수 찾기</option>
+              <option value="branch">논리값과 조건문</option>
+              <option value="format">포맷 문자열</option>
               <option value="types">자료형과 변환</option>
               <option value="overflow">정수 오버플로</option>
               <option value="blank">빈 코드</option>
             </select>
             <button type="button" id="run" title="Ctrl 또는 ⌘ + Enter">실행 <span aria-hidden="true">▶</span></button>
+            <button type="button" id="stop" hidden>중지 <span aria-hidden="true">■</span></button>
           </div>
         </header>
         <div class="code-editor">
@@ -53,7 +68,6 @@
             <button type="submit">보내기</button>
             <button type="button" id="eof">입력 종료</button>
           </div>
-          <span id="input-limit" role="status"></span>
         </form>
       </section>
     </div>
