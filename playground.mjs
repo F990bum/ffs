@@ -1,5 +1,6 @@
 import { FFSError, run, utf8Size } from './interpreter.mjs'
 import { highlight } from './highlight.mjs'
+import { enableEditorShortcuts } from './editor.mjs'
 
 const examples = {
   order: [
@@ -154,6 +155,7 @@ function loadExample(key) {
 }
 
 loadExample('order')
+enableEditorShortcuts(source)
 source.addEventListener('input', updateHighlight)
 source.addEventListener('scroll', syncEditorScroll)
 new ResizeObserver(syncEditorSize).observe(source)
@@ -164,7 +166,7 @@ exampleSelect.addEventListener('change', () => {
 })
 runButton.addEventListener('click', execute)
 source.addEventListener('keydown', event => {
-  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+  if (!event.isComposing && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
     event.preventDefault()
     execute()
   }
