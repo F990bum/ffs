@@ -49,7 +49,7 @@ button:disabled, select:disabled { opacity: .6; cursor: default; }
 #status, #input-limit { color: var(--muted); font-size: 12px; }
 [data-state="error"] #status { color: #ff9d9d; }
 [data-state="done"] #status { color: #a4e3c2; }
-#source, #output {
+#source, #source-highlight, #output {
   display: block;
   width: 100%;
   min-height: 320px;
@@ -64,7 +64,46 @@ button:disabled, select:disabled { opacity: .6; cursor: default; }
   font: 14px/1.7 "Cascadia Code", Consolas, "Malgun Gothic", ui-monospace, monospace;
   overflow: auto;
 }
-#source { resize: vertical; white-space: pre; tab-size: 2; }
+.code-editor {
+  position: relative;
+  background: var(--editor);
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 13px 13px;
+}
+#source, #source-highlight {
+  border: 0;
+  white-space: pre;
+  tab-size: 2;
+  font-variant-ligatures: none;
+}
+#source-highlight {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+#source {
+  position: relative;
+  resize: vertical;
+  background: transparent;
+  color: transparent;
+  caret-color: #eee4fb;
+}
+#source::selection { color: transparent; background: #637cd159; }
+.syntax-keyword { color: #83aeff; }
+.syntax-function { color: #d5a6ff; }
+.syntax-variable { color: #ffb77e; }
+.syntax-type { color: #65d6c1; }
+.syntax-number { color: #b9dda5; }
+.syntax-string { color: #e7a9a0; }
+.syntax-comment { color: #9ba792; }
+.syntax-bracket-0 { color: #ffd96f; }
+.syntax-bracket-1 { color: #ed9cde; }
+.syntax-bracket-2 { color: #83ccff; }
+.syntax-unmatched { color: #ff939b; }
 #output { white-space: pre-wrap; overflow-wrap: anywhere; flex: 1; }
 #input-form { padding: 13px 15px; border-top: 1px solid var(--border); }
 #input-form label { display: block; margin-bottom: 8px; font-size: 13px; }
@@ -78,4 +117,10 @@ button:disabled, select:disabled { opacity: .6; cursor: default; }
   .workspace { grid-template-columns: minmax(0, 1fr); }
   #source { height: 43vh; min-height: 260px; }
   #output { height: 220px; min-height: 160px; }
+}
+
+@media (forced-colors: active) {
+  #source-highlight { display: none; }
+  #source { background: Canvas; color: CanvasText; caret-color: auto; }
+  #source::selection { color: HighlightText; background: Highlight; }
 }

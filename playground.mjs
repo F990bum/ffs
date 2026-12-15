@@ -1,4 +1,5 @@
 import { FFSError, run, utf8Size } from './interpreter.mjs'
+import { highlight } from './highlight.mjs'
 
 const examples = {
   order: [
@@ -34,6 +35,7 @@ const examples = {
 }
 
 const source = document.querySelector('#source')
+const highlightedSource = document.querySelector('#source-highlight')
 const exampleSelect = document.querySelector('#examples')
 const runButton = document.querySelector('#run')
 const output = document.querySelector('#output')
@@ -114,11 +116,47 @@ async function execute() {
   }
 }
 
+function syncEditorScroll() {
+  highlightedSource.scrollTop = source.scrollTop
+  highlightedSource.scrollLeft = source.scrollLeft
+}
+
+function syncEditorSize() {
+  highlightedSource.style.right = source.offsetWidth - source.clientWidth + 'px'
+  highlightedSource.style.bottom = source.offsetHeight - source.clientHeight + 'px'
+  syncEditorScroll()
+}
+
+function updateHighlight() {
+  const fragment = document.createDocumentFragment()
+  let plainText = ''
+  for (const { token, kind } of highlight(source.value)) {
+    if (!kind) {
+      plainText += token
+      continue
+    }
+    if (plainText) fragment.append(plainText)
+    plainText = ''
+    const span = document.createElement('span')
+    span.className = 'syntax-' + kind
+    span.textContent = token
+    fragment.append(span)
+  }
+  // Keep the trailing empty row scrollable when the text ends with a newline.
+  fragment.append(plainText + '\u200b')
+  highlightedSource.replaceChildren(fragment)
+  syncEditorSize()
+}
+
 function loadExample(key) {
   source.value = examples[key].join('\n')
+  updateHighlight()
 }
 
 loadExample('order')
+source.addEventListener('input', updateHighlight)
+source.addEventListener('scroll', syncEditorScroll)
+new ResizeObserver(syncEditorSize).observe(source)
 exampleSelect.addEventListener('change', () => {
   loadExample(exampleSelect.value)
   exampleSelect.value = ''

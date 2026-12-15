@@ -35,7 +35,10 @@
             <button type="button" id="run" title="Ctrl 또는 ⌘ + Enter">실행 <span aria-hidden="true">▶</span></button>
           </div>
         </header>
-        <textarea id="source" spellcheck="false" dir="ltr" autocapitalize="off" autocomplete="off"></textarea>
+        <div class="code-editor">
+          <pre id="source-highlight" aria-hidden="true" dir="ltr"></pre>
+          <textarea id="source" spellcheck="false" dir="ltr" wrap="off" autocapitalize="off" autocomplete="off"></textarea>
+        </div>
       </section>
       <section class="pane" aria-labelledby="console-label">
         <header class="toolbar">
