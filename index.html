@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="French Fry Simulator 언어로 코드를 작성하고 실행하세요.">
+  <title>FFS · French Fry Simulator</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./playground.mjs"></script>
+</head>
+<body>
+  <main>
+    <header class="masthead">
+      <span class="mark">FFS</span>
+      <div>
+        <h1>French Fry Simulator</h1>
+        <p>FFS v0.1 플레이그라운드</p>
+      </div>
+      <a href="./specification.md">언어 명세</a>
+    </header>
+    <div class="workspace">
+      <section class="pane" aria-labelledby="editor-label">
+        <header class="toolbar">
+          <h2 id="editor-label"><label for="source">코드</label></h2>
+          <div class="actions">
+            <label class="sr-only" for="examples">예제 불러오기</label>
+            <select id="examples">
+              <option value="" selected disabled>예제</option>
+              <option value="order">감자튀김 주문 계산기</option>
+              <option value="types">자료형과 변환</option>
+              <option value="overflow">정수 오버플로</option>
+              <option value="blank">빈 코드</option>
+            </select>
+            <button type="button" id="run" title="Ctrl 또는 ⌘ + Enter">실행 <span aria-hidden="true">▶</span></button>
+          </div>
+        </header>
+        <textarea id="source" spellcheck="false" dir="ltr" autocapitalize="off" autocomplete="off"></textarea>
+      </section>
+      <section class="pane" aria-labelledby="console-label">
+        <header class="toolbar">
+          <h2 id="console-label">콘솔</h2>
+          <span id="status" role="status">실행 대기</span>
+        </header>
+        <pre id="output" role="log" aria-label="실행 결과" tabindex="0"></pre>
+        <form id="input-form" hidden>
+          <label for="input">입력값</label>
+          <div class="input-controls">
+            <input id="input" type="text" autocomplete="off" spellcheck="false">
+            <button type="submit">보내기</button>
+            <button type="button" id="eof">입력 종료</button>
+          </div>
+          <span id="input-limit" role="status"></span>
+        </form>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
