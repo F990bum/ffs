@@ -18,6 +18,7 @@ const exampleSelect = document.querySelector('#examples')
 const runButton = document.querySelector('#run')
 const stopButton = document.querySelector('#stop')
 const output = document.querySelector('#output')
+const logText = output.querySelector('span')
 const status = document.querySelector('#status')
 const panel = status.closest('.pane')
 const form = document.querySelector('#input-form')
@@ -36,16 +37,28 @@ function setStatus(state, label) {
   status.textContent = label
 }
 
+// Follow the latest prompt as the console or its text resizes, unless the
+// reader has scrolled up to inspect earlier output.
+let followOutput = true
+output.addEventListener('scroll', () => {
+  followOutput = output.scrollHeight - output.scrollTop - output.clientHeight < 30
+})
+const logObserver = new ResizeObserver(() => {
+  if (followOutput) output.scrollTop = output.scrollHeight
+})
+logObserver.observe(output)
+logObserver.observe(logText)
+
 function updateOutput(text, reset = false, clipped = false) {
   if (!reset && !text) return
-  const follow = reset || output.scrollHeight - output.scrollTop - output.clientHeight < 30
+  if (reset) followOutput = true
   outputText = reset || clipped ? text : outputText + text
   truncated = clipped || (!reset && truncated) || outputText.length > consoleLimit
   if (outputText.length > consoleLimit) {
     outputText = outputText.slice(-consoleLimit).replace(/^[\uDC00-\uDFFF]/, '')
   }
-  output.textContent = (truncated ? '… 이전 출력 생략 …\n' : '') + outputText
-  if (follow) output.scrollTop = output.scrollHeight
+  logText.textContent = (truncated ? '… 이전 출력 생략 …\n' : '') + outputText
+  if (followOutput) output.scrollTop = output.scrollHeight
   copy.disabled = clear.disabled = !outputText
 }
 

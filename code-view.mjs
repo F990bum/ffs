@@ -51,6 +51,18 @@ function syncScroll() {
   paintRow()
 }
 
+// Keep the top source line stable when the user changes text metrics.
+export function applyTextStyle(fontSize, leading, tracking) {
+  const firstRow = source.scrollTop / (lineHeight || 1)
+  const nextHeight = Math.round(fontSize * leading / 100)
+  const style = document.documentElement.style
+  style.setProperty('--font-size', fontSize + 'px')
+  style.setProperty('--lh', nextHeight + 'px')
+  style.setProperty('--tracking', tracking + 'px')
+  source.scrollTop = firstRow * nextHeight
+  syncSize()
+}
+
 function syncSize() {
   const style = getComputedStyle(source)
   lineHeight = parseFloat(style.lineHeight)

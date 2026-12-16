@@ -6,14 +6,14 @@
   <meta name="color-scheme" content="dark">
   <meta name="description" content="FFS 코드를 작성하고 실행하며 변수와 출력을 확인하세요.">
   <title>FFS v0.2 · French Fry Simulator</title>
-  <link rel="stylesheet" href="./style.css?v=0.2.2">
+  <link rel="stylesheet" href="./style.css?v=0.2.3">
   <script type="importmap">
     {
       "imports": {
         "./worker-client.mjs": "./worker-client.mjs?v=0.2.2",
         "./session.mjs": "./session.mjs?v=0.2.2",
         "./programs.mjs": "./programs.mjs?v=0.2.2",
-        "./code-view.mjs": "./code-view.mjs?v=0.2.2",
+        "./code-view.mjs": "./code-view.mjs?v=0.2.3",
         "./interpreter.mjs": "./interpreter.mjs?v=0.2.2",
         "./semantics.mjs": "./semantics.mjs?v=0.2.2",
         "./editor.mjs": "./editor.mjs?v=0.2.2",
@@ -23,7 +23,8 @@
       }
     }
   </script>
-  <script type="module" src="./playground.mjs?v=0.2.2"></script>
+  <script type="module" src="./layout.mjs?v=0.2.3"></script>
+  <script type="module" src="./playground.mjs?v=0.2.3"></script>
 </head>
 <body>
   <main>
@@ -35,12 +36,53 @@
       </div>
       <nav aria-label="코드 도구">
         <a href="https://docs.google.com/document/d/1ftjcQvVNLHMIR01PA1qXkkzbQiUCe3PL_zmQsIWIEvM/edit?usp=sharing" target="_blank" rel="noopener noreferrer">문법 명세 <span aria-hidden="true">↗</span></a>
+        <button type="button" id="view-options" popovertarget="settings" aria-label="화면 설정" title="글자와 창 크기 조절">
+          <span aria-hidden="true">Aa</span><span>화면 설정</span>
+        </button>
         <button type="button" id="share"><span class="link-icon" aria-hidden="true"></span>링크 공유</button>
       </nav>
     </header>
 
+    <section id="settings" popover="auto" aria-labelledby="settings-title">
+      <header>
+        <h2 id="settings-title">화면 설정</h2>
+        <button type="button" class="icon-button" popovertarget="settings" popovertargetaction="hide" aria-label="닫기">×</button>
+      </header>
+      <div class="setting">
+        <label for="font-size">글자 크기</label>
+        <input type="range" id="font-size" min="11" max="32" value="15">
+        <output for="font-size"></output>
+      </div>
+      <div class="setting">
+        <label for="leading">줄 간격</label>
+        <input type="range" id="leading" min="120" max="230" step="5" value="165">
+        <output for="leading"></output>
+      </div>
+      <div class="setting">
+        <label for="tracking">글자 간격</label>
+        <input type="range" id="tracking" min="-0.5" max="4" step="0.5" value="0">
+        <output for="tracking"></output>
+      </div>
+      <h3>창 크기</h3>
+      <div class="setting">
+        <label for="editor-size">편집기 너비</label>
+        <input type="range" id="editor-size">
+        <output for="editor-size"></output>
+      </div>
+      <div class="setting">
+        <label for="console-size">콘솔 높이</label>
+        <input type="range" id="console-size">
+        <output for="console-size"></output>
+      </div>
+      <p>경계선을 끌면 크기가 바뀌고 더블클릭하면 초기화돼요.</p>
+      <footer>
+        <button type="button" id="reset-view">화면 설정 초기화</button>
+        <button type="button" class="primary" popovertarget="settings" popovertargetaction="hide">완료</button>
+      </footer>
+    </section>
+
     <div class="workspace">
-      <section class="pane editor-pane" aria-label="코드 편집기">
+      <section id="editor-pane" class="pane editor-pane" aria-label="코드 편집기">
         <header class="toolbar">
           <div class="actions files">
             <h2><span class="code-icon" aria-hidden="true">&lt;/&gt;</span><span id="filename">main.ffs</span></h2>
@@ -83,8 +125,10 @@
         </footer>
       </section>
 
+      <div id="editor-split" class="splitter" role="separator" aria-controls="editor-pane"
+           aria-label="편집기 너비" aria-orientation="vertical" tabindex="0"></div>
       <div class="results">
-        <section class="pane console" aria-labelledby="console-label">
+        <section id="console-pane" class="pane console" aria-labelledby="console-label">
           <header class="toolbar">
             <h2 id="console-label"><span class="terminal-icon" aria-hidden="true">&gt;_</span>콘솔</h2>
             <span id="status" role="status">실행 대기</span>
@@ -97,7 +141,7 @@
             <div id="idle">
               <span>실행</span><span><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
             </div>
-            <pre id="output" role="log" aria-label="실행 결과" tabindex="0"></pre>
+            <pre id="output" role="log" aria-label="실행 결과" tabindex="0"><span></span></pre>
           </div>
           <form id="input-form" hidden>
             <label class="sr-only" for="input">입력값</label>
@@ -108,6 +152,8 @@
           </form>
         </section>
 
+        <div id="console-split" class="splitter" role="separator" aria-controls="console-pane"
+             aria-label="콘솔 높이" aria-orientation="horizontal" tabindex="0"></div>
         <section class="pane inspect" aria-label="입력과 변수">
           <header class="toolbar">
             <div role="tablist" aria-label="실행 도구">
