@@ -121,9 +121,24 @@ class Runtime {
   constructor(program, io) {
     this.bindings = new Map()
     this.io = io
+    this.onStep = io.onStep
     this.nextYield = performance.now() + 16
     this.policy = program.rules.overflow
     this.memory = new StringMemory(Math.min(program.rules.memorylimit, io.memoryLimit ?? defaultMemory))
+  }
+
+  variables() {
+    return Array.from(this.bindings, ([name, { item, pending }]) => ({
+      name,
+      type: item?.type ?? pending ?? 'undefined',
+      data: item?.data,
+    }))
+  }
+
+  async pause(token) {
+    const step = { line: token.line, column: token.column, variables: this.variables() }
+    if (await this.onStep(step) === false) this.onStep = undefined
+    this.io.signal?.throwIfAborted()
   }
 
   readVariable(name) {
@@ -184,7 +199,7 @@ class Runtime {
       }
       b = await this.evaluate(right)
       const possible = operationTypes(operator, a.type, b.type, this.policy)
-      if (!possible.length) binaryTypeError(token, 'runtime')
+      if (!possible.length) binaryTypeError(token, 'runtime', [a.type], [b.type])
       if (comparisons.has(operator)) return value('bool', compare(a, b, operator))
       if (possible.includes('string')) return this.memory.operate(a, b, token)
       return calculate(a, b, token, this.policy)
@@ -276,19 +291,22 @@ class Runtime {
       const control = await this.block(body)
       if (control === 'break') break
       remaining--
+      if (this.onStep && remaining > 0) await this.pause(statement.token)
       if (conditional && !await this.guard(expression)) break
     }
   }
 
-  async block(statements) {
+  async block(statements, topLevel = false) {
     const locals = []
     try {
       for (const statement of statements) {
         this.io.signal?.throwIfAborted()
+        if (this.onStep) await this.pause(statement.token)
         const control = await this.execute(statement)
         if (statement.kind === 'make') locals.push(statement.name.value)
         if (control) return control
       }
+      if (topLevel && this.io.onFinish) this.io.onFinish(this.variables())
     } finally {
       for (const name of locals) {
         this.memory.release(this.bindings.get(name).item)
@@ -303,6 +321,9 @@ class Runtime {
     if (kind === 'repeat') return this.repeat(statement)
     if (kind === 'if') {
       for (const arm of statement.arms) {
+        if (this.onStep && arm !== statement.arms[0] && arm.condition) {
+          await this.pause(location(arm.condition))
+        }
         if (!arm.condition || await this.guard(arm.condition)) return this.block(arm.body)
       }
       return
@@ -360,5 +381,5 @@ export function compile(source) {
 export async function run(source, io = {}) {
   const program = compile(source)
   const runtime = new Runtime(program, io)
-  await runtime.block(program.statements)
+  await runtime.block(program.statements, true)
 }

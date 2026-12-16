@@ -12,7 +12,7 @@ export function typeError(token, phase, message) {
 
 export function checkName(bindings, name, phase) {
   if (!bindings.has(name.value)) {
-    throw new FFSError('NameError', '선언되지 않은 변수 ' + name.value + '입니다.', name, phase)
+    throw new FFSError('NameError', '선언되지 않은 변수 ' + name.value + '입니다. 이름을 확인하거나 먼저 make로 선언하세요.', name, phase)
   }
   return bindings.get(name.value)
 }
@@ -43,14 +43,24 @@ export function operationTypes(operator, left, right, policy) {
   return ['int']
 }
 
-export function binaryTypeError(token, phase) {
-  typeError(token, phase, token.kind + ' 연산에 사용할 수 없는 자료형 조합입니다.')
+export function binaryTypeError(token, phase, left, right) {
+  if (logical.has(token.kind)) {
+    typeError(token, phase, token.kind + ' 양쪽에는 bool이 필요합니다. 비교식을 사용해 보세요.')
+  }
+  const expression = left.join(' 또는 ') + ' ' + token.kind + ' ' + right.join(' 또는 ')
+  const hint = token.kind === '+' && (left.includes('string') || right.includes('string'))
+    ? ' 텍스트로 이어 붙이려면 string()으로 변환하세요.'
+    : ''
+  typeError(token, phase, expression + ' 조합은 계산할 수 없습니다.' + hint)
 }
 
 export function checkCondition(node, possible, phase) {
   if (possible.includes('bool')) return
   while (node.kind === 'group') node = node.expression
-  typeError(location(node), phase, '조건에는 bool이 필요합니다. 현재 형은 ' + possible.join(' 또는 ') + '입니다.')
+  const hint = node.kind === 'integer' && ['0', '1'].includes(node.value)
+    ? ' ' + (node.value === '1' ? 'true' : 'false') + ' 또는 bool(' + node.value + ')을 사용하세요.'
+    : ''
+  typeError(location(node), phase, '조건에는 bool이 필요합니다. 현재 형은 ' + possible.join(' 또는 ') + '입니다.' + hint)
 }
 
 export function checkRepeat(statement, possible, phase) {
@@ -109,7 +119,7 @@ function infer(node, bindings, policy, askTarget) {
       const right = infer(node.right, bindings, policy)
       const possible = new Set(left.types.flatMap(a =>
         right.types.flatMap(b => operationTypes(token.kind, a, b, policy))))
-      if (!possible.size) binaryTypeError(token, 'compile')
+      if (!possible.size) binaryTypeError(token, 'compile', left.types, right.types)
       if (!possible.has('bool') && left.constant && right.constant) {
         return inferNumber(() => calculate(left.constant, right.constant, token, policy), [...possible])
       }

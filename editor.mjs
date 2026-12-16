@@ -57,7 +57,7 @@ function indentBlock(event, editor, start, end) {
 }
 
 function handlePair(event) {
-  if (!event.cancelable || event.isComposing) return
+  if (!event.cancelable || event.isComposing || event.currentTarget.readOnly) return
   const editor = event.currentTarget
   const { value, selectionStart: start, selectionEnd: end } = editor
   const key = event.data
@@ -137,7 +137,7 @@ function shiftLines(editor, up, copy) {
 export function enableEditorShortcuts(editor) {
   editor.addEventListener('beforeinput', handlePair)
   editor.addEventListener('keydown', event => {
-    if (event.isComposing || event.defaultPrevented) return
+    if (event.isComposing || event.defaultPrevented || editor.readOnly) return
     const modifier = event.ctrlKey || event.metaKey
     if (event.altKey && !modifier && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       event.preventDefault()

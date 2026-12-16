@@ -249,3 +249,85 @@ test('편집기는 여러 줄 블록과 보간식 괄호를 짝짓고 입력 중
   assert.equal(tokens.find(t => t.token === 'int').kind, 'function')
   assert.equal(tokens.find(t => t.token === '# }').kind, 'comment')
 })
+
+test('일반 텍스트와 변수, 함수, 제어문, 자료형, 연산자를 구분한다', () => {
+  const source = '일반 텍스트\nmake 수량 type int set 1\nif 수량 > 0 { print(수량) }\n수량'
+  const tokens = [...highlight(source)]
+  assert.equal(tokens.map(t => t.token).join(''), source)
+  assert.deepEqual(tokens.filter(t => t.token === '수량').map(t => t.kind), Array(4).fill('variable'))
+  for (const [word, kind] of [
+    ['일반', undefined], ['텍스트', undefined], ['make', 'keyword'], ['int', 'type'],
+    ['if', 'control'], ['print', 'function'], ['>', 'operator'], ['1', 'number'],
+  ]) assert.equal(tokens.find(t => t.token === word).kind, kind)
+})
+
+test('실행 전마다 현재 범위만 보여 주고 종료 시 전역 변수의 최종 값을 전달한다', async () => {
+  const code = [
+    'make n set 0', 'repeat n < 2 {', '    make local set n',
+    '    set n n + 1', '}', 'make result type int',
+  ].join('\n')
+  const steps = []
+  let result
+  await run(code, {
+    onStep: step => steps.push(step),
+    onFinish: items => { result = items },
+  })
+  assert.deepEqual(steps.map(step => step.line), [1, 2, 3, 4, 2, 3, 4, 2, 6])
+  assert.equal(steps[3].column, 5)
+  assert.deepEqual(steps[0].variables, [])
+  assert.deepEqual(steps[3].variables, [
+    { name: 'n', type: 'int', data: 0 }, { name: 'local', type: 'int', data: 0 },
+  ])
+  assert.deepEqual(steps[4].variables, [{ name: 'n', type: 'int', data: 1 }])
+  assert.deepEqual(result, [
+    { name: 'n', type: 'int', data: 2 }, { name: 'result', type: 'int', data: undefined },
+  ])
+})
+
+test('단계 대기 중에는 입력을 읽지 않고 계속 실행해도 ask를 한 번만 평가한다', async () => {
+  const events = []
+  let resume
+  const task = run('make a set ask("입력")\nprint(a)\nprint(a)', {
+    onStep: ({ line, variables }) => {
+      events.push(line)
+      if (line === 1) return new Promise(resolve => { resume = resolve })
+      variables[0].data = 0
+      return false
+    },
+    read: prompt => { events.push(prompt); return '7' },
+    write: text => events.push(text),
+  })
+  await Promise.resolve()
+  assert.deepEqual(events, [1])
+  resume(true)
+  await task
+  assert.deepEqual(events, [1, '입력', 2, '7\n', '7\n'])
+})
+
+test('빈 무한 반복도 단계별로 진행하고 중지할 수 있다', async () => {
+  const controller = new AbortController()
+  let count = 0
+  await assert.rejects(run('repeat {}', {
+    signal: controller.signal,
+    onStep: () => { if (++count === 3) controller.abort() },
+    onFinish: () => assert.fail('중단된 프로그램이 완료됨'),
+  }), { name: 'AbortError' })
+  assert.equal(count, 3)
+})
+
+test('실행되지 않은 분기와 continue 이후의 문장은 건너뛴다', async () => {
+  const steps = []
+  const program = [
+    'repeat 2 {', '    if false { print(0) }',
+    '    elif true { continue }', '    print(1)', '}', 'print(2)',
+  ].join('\n')
+  assert.equal(await outputOf(program, [], { onStep: step => steps.push(step.line) }), '2\n')
+  assert.deepEqual(steps, [1, 2, 3, 3, 1, 2, 3, 3, 6])
+})
+
+test('오류에 잘못된 자료형과 고치는 방법을 포함한다', async () => {
+  await assert.rejects(outputOf('if (1) {}'), { message: /true 또는 bool\(1\)/ })
+  await assert.rejects(outputOf('print("금액" + 3)'), { message: /string \+ int.*string\(\)/ })
+  await assert.rejects(outputOf('print(missing)'), { message: /missing.*make/ })
+  await assert.rejects(outputOf('print(ask() + 1)', ['문자']), { phase: 'runtime', message: /string \+ int/ })
+})

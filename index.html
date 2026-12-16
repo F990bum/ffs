@@ -4,73 +4,150 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta name="description" content="French Fry Simulator 언어로 코드를 작성하고 실행하세요.">
+  <meta name="description" content="FFS 코드를 작성하고 한 단계씩 실행하며 변수와 출력을 확인하세요.">
   <title>FFS v0.2 · French Fry Simulator</title>
-  <link rel="stylesheet" href="./style.css?v=0.2">
+  <link rel="stylesheet" href="./style.css?v=0.2.1">
   <script type="importmap">
     {
       "imports": {
-        "./interpreter.mjs": "./interpreter.mjs?v=0.2",
-        "./editor.mjs": "./editor.mjs?v=0.2",
-        "./highlight.mjs": "./highlight.mjs?v=0.2",
+        "./programs.mjs": "./programs.mjs?v=0.2.1",
+        "./code-view.mjs": "./code-view.mjs?v=0.2.1",
+        "./interpreter.mjs": "./interpreter.mjs?v=0.2.1",
+        "./semantics.mjs": "./semantics.mjs?v=0.2.1",
+        "./editor.mjs": "./editor.mjs?v=0.2.1",
+        "./highlight.mjs": "./highlight.mjs?v=0.2.1",
         "./parser.mjs": "./parser.mjs?v=0.2",
         "./numbers.mjs": "./numbers.mjs?v=0.2"
       }
     }
   </script>
-  <script type="module" src="./playground.mjs?v=0.2"></script>
+  <script type="module" src="./playground.mjs?v=0.2.1"></script>
 </head>
 <body>
   <main>
     <header class="masthead">
-      <span class="mark">FFS</span>
-      <div>
+      <div class="brand">
+        <span class="fries" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
         <h1>French Fry Simulator</h1>
-        <p>FFS v0.2 플레이그라운드</p>
+        <span class="version">v0.2</span>
       </div>
-      <a href="https://github.com/F990bum/ffs/blob/main/specification.md">언어 명세</a>
+      <nav aria-label="코드 도구">
+        <a href="https://github.com/F990bum/ffs/blob/main/specification.md" target="_blank" rel="noopener">언어 명세 <span aria-hidden="true">↗</span></a>
+        <button type="button" id="share"><span class="link-icon" aria-hidden="true"></span>링크 공유</button>
+      </nav>
     </header>
+
     <div class="workspace">
-      <section class="pane" aria-labelledby="editor-label">
+      <section class="pane editor-pane" aria-label="코드 편집기">
         <header class="toolbar">
-          <h2 id="editor-label"><label for="source">코드</label></h2>
-          <div class="actions">
+          <div class="actions files">
+            <h2><span class="code-icon" aria-hidden="true">&lt;/&gt;</span><span id="filename">main.ffs</span></h2>
             <label class="sr-only" for="examples">예제 불러오기</label>
-            <select id="examples">
-              <option value="" selected disabled>예제</option>
-              <option value="order">감자튀김 주문 계산기</option>
-              <option value="loop">반복과 홀수 찾기</option>
-              <option value="branch">논리값과 조건문</option>
-              <option value="format">포맷 문자열</option>
-              <option value="types">자료형과 변환</option>
-              <option value="overflow">정수 오버플로</option>
-              <option value="blank">빈 코드</option>
+            <select id="examples" title="예제와 최근 코드">
+              <option value="" selected disabled>예제 · 최근 코드</option>
+              <optgroup label="예제">
+                <option value="order">감자튀김 주문 계산기</option>
+                <option value="loop">반복과 홀수 찾기</option>
+                <option value="branch">논리값과 조건문</option>
+                <option value="format">포맷 문자열</option>
+                <option value="types">자료형과 변환</option>
+                <option value="overflow">정수 오버플로</option>
+                <option value="blank">빈 코드</option>
+              </optgroup>
+              <optgroup label="최근 코드" id="recent" hidden></optgroup>
             </select>
-            <button type="button" id="run" title="Ctrl 또는 ⌘ + Enter">실행 <span aria-hidden="true">▶</span></button>
-            <button type="button" id="stop" hidden>중지 <span aria-hidden="true">■</span></button>
+          </div>
+          <div class="actions execution">
+            <button type="button" id="step" title="한 단계씩 실행 (F10)">
+              <span class="step-icon" aria-hidden="true"></span><span id="step-label">한 단계씩</span>
+            </button>
+            <button type="button" id="run" class="primary" title="Ctrl 또는 ⌘ + Enter">
+              <span class="play-icon" aria-hidden="true"></span><span id="run-label">실행</span>
+            </button>
+            <button type="button" id="stop" hidden><span class="stop-icon" aria-hidden="true"></span>중지</button>
           </div>
         </header>
         <div class="code-editor">
+          <div id="cursor-row" hidden></div>
+          <div id="row-mark" hidden></div>
+          <div id="gutter" aria-hidden="true" title="클릭으로 줄 선택 · Shift+클릭으로 범위 선택"></div>
           <pre id="source-highlight" aria-hidden="true" dir="ltr"></pre>
-          <textarea id="source" spellcheck="false" dir="ltr" wrap="off" autocapitalize="off" autocomplete="off"></textarea>
+          <textarea id="source" aria-label="코드" spellcheck="false" dir="ltr" wrap="off" autocapitalize="off" autocomplete="off"></textarea>
         </div>
+        <button type="button" id="diagnostic" hidden title="오류 위치로 이동"></button>
+        <footer class="editor-footer">
+          <span id="saved"></span>
+          <button id="position" type="button" title="줄 번호로 이동 (Ctrl 또는 ⌘ + G)"></button>
+          <button type="button" id="download" title="FFS 파일 저장 (Ctrl 또는 ⌘ + S)"><span class="download-icon" aria-hidden="true"></span>다운로드</button>
+        </footer>
       </section>
-      <section class="pane" aria-labelledby="console-label">
-        <header class="toolbar">
-          <h2 id="console-label">콘솔</h2>
-          <span id="status" role="status">실행 대기</span>
-        </header>
-        <pre id="output" role="log" aria-label="실행 결과" tabindex="0"></pre>
-        <form id="input-form" hidden>
-          <label for="input">입력값</label>
-          <div class="input-controls">
-            <input id="input" type="text" autocomplete="off" spellcheck="false">
-            <button type="submit">보내기</button>
-            <button type="button" id="eof">입력 종료</button>
+
+      <div class="results">
+        <section class="pane console" aria-labelledby="console-label">
+          <header class="toolbar">
+            <h2 id="console-label"><span class="terminal-icon" aria-hidden="true">&gt;_</span>콘솔</h2>
+            <span id="status" role="status">실행 대기</span>
+            <div class="actions">
+              <button id="copy-output" class="icon-button" type="button" title="출력 복사" aria-label="출력 복사" disabled><span class="copy-icon" aria-hidden="true"></span></button>
+              <button id="clear-output" class="icon-button" type="button" title="콘솔 비우기" aria-label="콘솔 비우기" disabled><span class="trash-icon" aria-hidden="true"></span></button>
+            </div>
+          </header>
+          <div class="screen">
+            <div id="idle">
+              <span>실행</span><span><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
+              <span>한 단계씩 실행</span><span><kbd>F10</kbd></span>
+            </div>
+            <pre id="output" role="log" aria-label="실행 결과" tabindex="0"></pre>
           </div>
-        </form>
-      </section>
+          <form id="input-form" hidden>
+            <label class="sr-only" for="input">입력값</label>
+            <span class="prompt" aria-hidden="true">❯</span>
+            <input id="input" type="text" placeholder="값 입력" autocomplete="off" spellcheck="false">
+            <button type="submit" class="primary">보내기</button>
+            <button type="button" id="eof">입력 종료</button>
+          </form>
+        </section>
+
+        <section class="pane inspect" aria-label="입력과 변수">
+          <header class="toolbar">
+            <div role="tablist" aria-label="실행 도구">
+              <button id="stdin-tab" role="tab" aria-selected="true" aria-controls="stdin-pane">입력값</button>
+              <button id="variables-tab" role="tab" aria-selected="false" aria-controls="variables-pane" tabindex="-1">변수<span id="var-count"></span></button>
+            </div>
+            <button id="prefill" type="button">예시 채우기</button>
+          </header>
+          <div id="stdin-pane" role="tabpanel" aria-labelledby="stdin-tab">
+            <textarea id="stdin" aria-label="미리 입력할 값" spellcheck="false" wrap="off" placeholder="ask()에 전달할 값을 한 줄씩 적어 두세요.&#10;비워 두면 실행 중에 입력할 수 있어요."></textarea>
+          </div>
+          <div id="variables-pane" role="tabpanel" aria-labelledby="variables-tab" tabindex="0" hidden>
+            <p id="empty-variables">실행하면 변수의 자료형과 값을 볼 수 있어요.</p>
+            <table hidden>
+              <thead><tr><th>이름</th><th>자료형</th><th>값</th></tr></thead>
+              <tbody id="variables"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
     </div>
+    <dialog id="line-dialog" aria-labelledby="line-title">
+      <form method="dialog">
+        <header><h2 id="line-title">줄 번호로 이동</h2><button type="button" class="icon-button" aria-label="닫기">×</button></header>
+        <label for="line-number">줄 번호 <span id="line-limit"></span></label>
+        <div class="actions">
+          <input id="line-number" type="number" min="1" required inputmode="numeric">
+          <button class="primary">이동</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="share-dialog" aria-labelledby="share-title">
+      <form method="dialog">
+        <header><h2 id="share-title">코드 링크 공유</h2><button class="icon-button" aria-label="닫기">×</button></header>
+        <p id="share-note">링크에 현재 코드가 포함됩니다. 입력값과 실행 결과는 제외됩니다.</p>
+        <input id="share-url" readonly aria-label="코드 공유 링크">
+        <button id="copy-url" class="primary" type="button">링크 복사</button>
+      </form>
+    </dialog>
+    <div id="notice" role="status" aria-live="polite" hidden></div>
   </main>
 </body>
 </html>
