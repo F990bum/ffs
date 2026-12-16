@@ -1,6 +1,7 @@
-import { run, FFSError, utf8Size } from './interpreter.mjs'
-import { formatValue } from './numbers.mjs'
-import { source, lockSource, resetDiagnostic, showStep, showDiagnostic } from './code-view.mjs'
+import { utf8Size } from './interpreter.mjs'
+import { consoleLimit, inputLines } from './session.mjs'
+import { startRun } from './worker-client.mjs'
+import { source, lockSource, goToLine, resetDiagnostic, showDiagnostic } from './code-view.mjs'
 import { notify, sampleInput, setupPrograms } from './programs.mjs'
 
 const stdin = document.querySelector('#stdin')
@@ -12,7 +13,7 @@ const emptyVariables = document.querySelector('#empty-variables')
 const idle = document.querySelector('#idle')
 const copy = document.querySelector('#copy-output')
 const clear = document.querySelector('#clear-output')
-const stepButton = document.querySelector('#step')
+const openFile = document.querySelector('#open-file')
 const exampleSelect = document.querySelector('#examples')
 const runButton = document.querySelector('#run')
 const stopButton = document.querySelector('#stop')
@@ -22,53 +23,41 @@ const panel = status.closest('.pane')
 const form = document.querySelector('#input-form')
 const input = document.querySelector('#input')
 const eof = document.querySelector('#eof')
-let controller
-let pending
-let resume
-let previousValues = new Map()
+const variableCount = document.querySelector('#var-count')
+const inputCount = document.querySelector('#input-count')
+let job
+let inputBudget
 let outputText = ''
-let frame
 let truncated = false
-const consoleLimit = 100000
+const rows = new Map()
 
 function setStatus(state, label) {
   panel.dataset.state = state
   status.textContent = label
 }
 
-function trimOutput() {
+function updateOutput(text, reset = false, clipped = false) {
+  if (!reset && !text) return
+  const follow = reset || output.scrollHeight - output.scrollTop - output.clientHeight < 30
+  outputText = reset || clipped ? text : outputText + text
+  truncated = clipped || (!reset && truncated) || outputText.length > consoleLimit
   if (outputText.length > consoleLimit) {
-    outputText = outputText.slice(-consoleLimit)
-    if (/^[\uDC00-\uDFFF]/.test(outputText)) outputText = outputText.slice(1)
-    truncated = true
+    outputText = outputText.slice(-consoleLimit).replace(/^[\uDC00-\uDFFF]/, '')
   }
-}
-
-function flushOutput() {
-  cancelAnimationFrame(frame)
-  frame = undefined
-  trimOutput()
   output.textContent = (truncated ? '… 이전 출력 생략 …\n' : '') + outputText
-  output.scrollTop = output.scrollHeight
+  if (follow) output.scrollTop = output.scrollHeight
   copy.disabled = clear.disabled = !outputText
 }
 
-function append(text) {
-  outputText += text
-  if (outputText.length > consoleLimit * 2) trimOutput()
-  frame ??= requestAnimationFrame(flushOutput)
-}
-
 function clearOutput() {
-  truncated = false
-  outputText = ''
-  flushOutput()
+  updateOutput('', true)
 }
 
 function updatePrefill() {
+  inputCount.textContent = inputLines(stdin.value).length || ''
   prefill.hidden = tabs[0].ariaSelected !== 'true' || (!stdin.value && !sampleInput())
   prefill.textContent = stdin.value ? '비우기' : '예시 채우기'
-  prefill.disabled = !!controller
+  prefill.disabled = !!job
 }
 
 function switchTab(tab) {
@@ -81,172 +70,133 @@ function switchTab(tab) {
   updatePrefill()
 }
 
-function displayValue(item) {
-  if (item.data === undefined) return '미초기화'
-  if (item.type !== 'string') return formatValue(item)
-  const preview = item.data.slice(0, 120).replace(/[\uD800-\uDBFF]$/, '')
-  return JSON.stringify(preview) + (preview.length < item.data.length ? '…' : '')
+function createRow(item) {
+  const row = variables.insertRow()
+  const name = row.insertCell()
+  name.textContent = item.name
+  if (item.depth) {
+    const scope = document.createElement('small')
+    scope.textContent = '지역'
+    name.append(scope)
+  }
+  const type = row.insertCell()
+  const value = row.insertCell()
+  const jump = document.createElement('button')
+  jump.type = 'button'
+  jump.textContent = item.line + '행'
+  jump.title = item.name + ' 선언으로 이동'
+  jump.addEventListener('click', () => goToLine(item.line))
+  row.insertCell().append(jump)
+  return { row, type, value }
 }
 
-function renderVariables(items, stepping = false) {
-  const rows = document.createDocumentFragment()
-  const next = new Map()
+function renderVariables(items, state) {
+  const active = new Set()
   let changed
   for (const item of items) {
-    const row = document.createElement('tr')
-    const old = previousValues.get(item.name)
-    if (!old || old.type !== item.type || !Object.is(old.data, item.data)) {
-      row.className = 'changed'
-      changed = row
+    const key = item.line + ':' + item.name
+    active.add(key)
+    const previous = rows.get(key)
+    const entry = previous ?? createRow(item)
+    if (!previous) rows.set(key, entry)
+    const updated = entry.type.textContent !== item.type || entry.value.textContent !== item.text
+    if (updated) {
+      entry.type.textContent = item.type
+      entry.value.textContent = item.text
+      changed = entry.row
     }
-    for (const text of [item.name, item.type, displayValue(item)]) {
-      row.insertCell().textContent = text
-    }
-    rows.append(row)
-    next.set(item.name, item)
+    entry.row.classList.toggle('changed', updated && (state === 'running' || state === 'input'))
   }
-  previousValues = next
-  variables.replaceChildren(rows)
+  for (const [key, entry] of rows) {
+    if (active.has(key)) continue
+    entry.row.remove()
+    rows.delete(key)
+  }
   variables.closest('table').hidden = !items.length
   emptyVariables.hidden = !!items.length
-  emptyVariables.textContent = controller
-    ? '현재 범위에 변수가 없습니다.'
-    : '실행하면 변수의 자료형과 값을 볼 수 있어요.'
-  document.querySelector('#var-count').textContent = items.length || ''
-  if (stepping && changed && !variablePane.hidden) {
-    // Keep the updated value below the sticky header without scrolling the whole page.
-    const row = changed.getBoundingClientRect()
-    const top = variablePane.querySelector('thead th').getBoundingClientRect().bottom
+  emptyVariables.textContent = !state ? '실행하면 변수의 자료형과 값을 볼 수 있어요.'
+    : state === 'done' ? '남아 있는 전역 변수가 없습니다.' : '현재 범위에 변수가 없습니다.'
+  variableCount.textContent = items.length || ''
+  if (changed && state === 'input' && !variablePane.hidden) {
     const bottom = variablePane.getBoundingClientRect().bottom
-    if (row.top < top || row.height > bottom - top) variablePane.scrollTop += row.top - top
-    else if (row.bottom > bottom) variablePane.scrollTop += row.bottom - bottom
+    const row = changed.getBoundingClientRect()
+    if (row.bottom > bottom) variablePane.scrollTop += row.bottom - bottom
   }
 }
 
-function controls() {
-  lockSource(!!controller)
-  stdin.readOnly = exampleSelect.disabled = !!controller
-  stopButton.hidden = !controller
-  runButton.hidden = stepButton.hidden = !!controller && !resume
-  document.querySelector('#step-label').textContent = resume ? '다음 단계' : '한 단계씩'
-  document.querySelector('#run-label').textContent = resume ? '계속' : '실행'
+function controls(running) {
+  lockSource(running)
+  stdin.readOnly = exampleSelect.disabled = openFile.disabled = running
+  stopButton.hidden = !running
+  runButton.hidden = running
+  stopButton.disabled = false
+  form.hidden = true
+  inputBudget = undefined
+  input.value = ''
   updatePrefill()
 }
 
-function pause(step) {
-  flushOutput()
-  showStep(step)
-  renderVariables(step.variables, true)
-  setStatus('paused', step.line + '행 실행 전')
-  return new Promise(resolve => {
-    resume = resolve
-    controls()
-  })
-}
-
-function reader() {
-  // A trailing newline terminates the last answer. A second one adds an empty answer.
-  const answers = stdin.value ? stdin.value.replace(/\n$/, '').split('\n') : []
-  let index = 0
-  return (prompt, budget, check) => {
-    append(prompt)
-    if (index < answers.length) {
-      const line = answers[index++]
-      check(utf8Size(line, budget))
-      append(line + '\n')
-      return line
-    }
-    flushOutput()
-    setStatus('running', '입력 대기')
-    form.hidden = false
-    input.value = ''
-    input.focus()
-    return new Promise((resolve, reject) => {
-      pending = { resolve, reject, budget, check }
-    })
-  }
-}
-
 function finishInput(line) {
-  if (!pending) return
-  const { resolve, reject, budget, check } = pending
-  pending = undefined
+  if (!job || form.hidden) return
   form.hidden = true
+  input.value = ''
+  inputBudget = undefined
   setStatus('running', '실행 중')
-  try {
-    if (line !== null) {
-      check(utf8Size(line, budget))
-      append(line + '\n')
-    }
-    resolve(line)
-  } catch (error) {
-    reject(error)
-  }
+  job.answer(line)
 }
 
-function stop() {
-  if (!controller) return
-  controller.abort()
-  pending?.reject(controller.signal.reason)
-  resume?.(false)
-  pending = resume = undefined
-  form.hidden = true
-  showStep(null)
-}
-
-async function execute(stepping) {
-  if (resume) {
-    resume(stepping)
-    resume = undefined
-    showStep(null)
-    setStatus('running', '실행 중')
-    controls()
+function receive({ type, text, truncated, variables, error, budget }) {
+  updateOutput(text, false, truncated)
+  if (variables) renderVariables(variables, type)
+  if (type === 'running') return
+  if (type === 'input') {
+    inputBudget = budget
+    form.hidden = false
+    setStatus('running', '입력 대기')
+    input.focus()
     return
   }
-  if (controller) return
-  controller = new AbortController()
-  const { signal } = controller
-  const code = source.value
+
+  job = undefined
+  controls(false)
+  if (type === 'done') {
+    setStatus('done', '실행 완료')
+  } else if (type === 'stopped') {
+    setStatus('idle', '실행 중지됨')
+  } else if (error) {
+    showDiagnostic(error, true)
+    const line = source.value.split('\n')[error.line - 1] ?? ''
+    const newline = outputText && !outputText.endsWith('\n') ? '\n' : ''
+    updateOutput(newline + error.line + '행 ' + error.column + '열 · ' + error.name + '\n' +
+      line + '\n' + error.message + '\n')
+    setStatus('error', error.phase === 'compile' ? '코드 검사 오류' : '실행 오류')
+  } else {
+    updateOutput('\n실행 환경에 문제가 생겼습니다. 페이지를 새로고침하고 다시 실행하세요.\n')
+    setStatus('error', '실행 오류')
+  }
+}
+
+function execute() {
+  if (job) return
   resetDiagnostic()
-  controls()
   idle.hidden = true
   clearOutput()
-  renderVariables([])
-  if (stepping) switchTab(tabs[1])
+  renderVariables([], 'running')
+  switchTab(tabs[1])
   setStatus('running', '실행 중')
   try {
-    await run(code, {
-      signal,
-      read: reader(),
-      write: append,
-      onStep: stepping ? pause : undefined,
-      onFinish: renderVariables,
-    })
-    setStatus('done', '실행 완료')
+    job = startRun(source.value, stdin.value, receive)
+    controls(true)
   } catch (error) {
-    if (signal.aborted) {
-      if (idle.hidden) setStatus('idle', '실행 중지됨')
-    } else if (error instanceof FFSError) {
-      showDiagnostic(error, true)
-      const line = code.split('\n')[error.line - 1] ?? ''
-      if (outputText && !outputText.endsWith('\n')) append('\n')
-      append(error.line + '행 ' + error.column + '열 · ' + error.name + '\n')
-      append(line + '\n' + error.message + '\n')
-      setStatus('error', error.phase === 'compile' ? '컴파일 오류' : '실행 오류')
-    } else {
-      console.error(error)
-      append('\n실행 환경에서 오류가 발생했습니다.\n')
-      setStatus('error', '실행 오류')
-    }
-  } finally {
-    flushOutput()
-    controller = undefined
-    controls()
+    console.error(error)
+    receive({ type: 'failed' })
   }
 }
 
 setupPrograms(() => {
-  stop()
+  job?.close()
+  job = undefined
+  controls(false)
   clearOutput()
   renderVariables([])
   stdin.value = ''
@@ -255,8 +205,10 @@ setupPrograms(() => {
   setStatus('idle', '실행 대기')
 })
 source.addEventListener('input', () => {
-  if (previousValues.size) renderVariables([])
-  if (idle.hidden) setStatus('idle', '코드 수정됨')
+  if (idle.hidden) {
+    renderVariables([])
+    setStatus('idle', '코드 수정됨')
+  }
   updatePrefill()
 })
 for (const tab of tabs) {
@@ -286,16 +238,19 @@ copy.addEventListener('click', async () => {
     notify('선택된 출력을 직접 복사하세요.')
   }
 })
-runButton.addEventListener('click', () => execute(false))
-stepButton.addEventListener('click', () => execute(true))
-stopButton.addEventListener('click', stop)
+runButton.addEventListener('click', execute)
+stopButton.addEventListener('click', () => {
+  if (!job) return
+  form.hidden = true
+  stopButton.disabled = true
+  setStatus('running', '중지 중')
+  job.stop()
+})
 document.addEventListener('keydown', event => {
-  if (event.isComposing || document.querySelector('dialog[open]') || pending) return
-  const step = event.key === 'F10' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
-  const start = event.key === 'Enter' && (event.ctrlKey || event.metaKey)
-  if (step || start) {
+  if (event.isComposing || document.querySelector('dialog[open]') || !form.hidden) return
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
     event.preventDefault()
-    if (!event.repeat) execute(step)
+    if (!event.repeat) execute()
   }
 })
 form.addEventListener('submit', event => {
@@ -303,8 +258,7 @@ form.addEventListener('submit', event => {
   finishInput(input.value)
 })
 input.addEventListener('input', event => {
-  if (event.isComposing || !pending) return
-  const bytes = utf8Size(input.value, pending.budget)
-  if (bytes > pending.budget) finishInput(input.value)
+  if (event.isComposing || form.hidden) return
+  if (utf8Size(input.value, inputBudget) > inputBudget) finishInput(input.value)
 })
 eof.addEventListener('click', () => finishInput(null))

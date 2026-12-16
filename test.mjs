@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { run } from './interpreter.mjs'
+import { inputLines, runSession } from './session.mjs'
 import { highlight } from './highlight.mjs'
 
 function outputOf(source, inputs = [], options = {}) {
@@ -261,68 +264,129 @@ test('일반 텍스트와 변수, 함수, 제어문, 자료형, 연산자를 구
   ]) assert.equal(tokens.find(t => t.token === word).kind, kind)
 })
 
-test('실행 전마다 현재 범위만 보여 주고 종료 시 전역 변수의 최종 값을 전달한다', async () => {
-  const code = [
-    'make n set 0', 'repeat n < 2 {', '    make local set n',
-    '    set n n + 1', '}', 'make result type int',
+test('입력 대기 중에는 현재 범위를, 정상 종료 시에는 전역 변수만 보고한다', async () => {
+  const program = [
+    'make n set 0', 'repeat 2 times {', '    make local set n',
+    '    set n n + 1', '    print(ask())', '}', 'make result type int',
   ].join('\n')
-  const steps = []
+  const requests = []
   let result
-  await run(code, {
-    onStep: step => steps.push(step),
-    onFinish: items => { result = items },
-  })
-  assert.deepEqual(steps.map(step => step.line), [1, 2, 3, 4, 2, 3, 4, 2, 6])
-  assert.equal(steps[3].column, 5)
-  assert.deepEqual(steps[0].variables, [])
-  assert.deepEqual(steps[3].variables, [
-    { name: 'n', type: 'int', data: 0 }, { name: 'local', type: 'int', data: 0 },
-  ])
-  assert.deepEqual(steps[4].variables, [{ name: 'n', type: 'int', data: 1 }])
-  assert.deepEqual(result, [
-    { name: 'n', type: 'int', data: 2 }, { name: 'result', type: 'int', data: undefined },
-  ])
-})
-
-test('단계 대기 중에는 입력을 읽지 않고 계속 실행해도 ask를 한 번만 평가한다', async () => {
-  const events = []
-  let resume
-  const task = run('make a set ask("입력")\nprint(a)\nprint(a)', {
-    onStep: ({ line, variables }) => {
-      events.push(line)
-      if (line === 1) return new Promise(resolve => { resume = resolve })
-      variables[0].data = 0
-      return false
+  assert.equal(await outputOf(program, ['A', 'B'], {
+    onVariables(items, reason) {
+      if (reason === 'input') requests.push(items)
     },
-    read: prompt => { events.push(prompt); return '7' },
-    write: text => events.push(text),
-  })
-  await Promise.resolve()
-  assert.deepEqual(events, [1])
-  resume(true)
-  await task
-  assert.deepEqual(events, [1, '입력', 2, '7\n', '7\n'])
+    onFinish: items => { result = items },
+  }), 'A\nB\n')
+  assert.equal(requests.length, 2)
+  assert.deepEqual(requests[0], [
+    { name: 'n', line: 1, depth: 0, type: 'int', data: 1 },
+    { name: 'local', line: 3, depth: 1, type: 'int', data: 0 },
+  ])
+  assert.deepEqual(requests[1].map(item => item.data), [2, 1])
+  assert.deepEqual(result, [
+    { name: 'n', line: 1, depth: 0, type: 'int', data: 2 },
+    { name: 'result', line: 7, depth: 0, type: 'int', data: undefined },
+  ])
 })
 
-test('빈 무한 반복도 단계별로 진행하고 중지할 수 있다', async () => {
+test('오류가 나면 블록을 정리하기 전에 이전 대입과 지역 변수를 한 번만 보고한다', async () => {
+  const reports = []
+  const code = [
+    'make n set 10', 'if true {', '    make a set "문자"',
+    '    set n to int(a)', '}',
+  ].join('\n')
+  await assert.rejects(run(code, {
+    onVariables(items, reason) { reports.push([reason, items.map(it => it.data)]) },
+    onFinish() { assert.fail('오류 후 정상 종료') },
+  }), { name: 'ConversionError', line: 4 })
+  assert.deepEqual(reports, [['error', [10, '문자']]])
+})
+
+test('긴 반복은 중간 값을 알리고 중지 요청을 반영한다', async () => {
   const controller = new AbortController()
-  let count = 0
-  await assert.rejects(run('repeat {}', {
+  const events = []
+  await assert.rejects(run('make n set 0\nrepeat { set n n + 1 }', {
     signal: controller.signal,
-    onStep: () => { if (++count === 3) controller.abort() },
+    onVariables(items, reason) {
+      events.push([reason, items[0].data])
+      if (reason === 'running') controller.abort()
+    },
     onFinish: () => assert.fail('중단된 프로그램이 완료됨'),
   }), { name: 'AbortError' })
-  assert.equal(count, 3)
+  assert.equal(events[0][0], 'running')
+  assert.equal(events[1][0], 'stopped')
+  assert.equal(events[1][1], events[0][1])
 })
 
-test('실행되지 않은 분기와 continue 이후의 문장은 건너뛴다', async () => {
-  const steps = []
-  const program = [
-    'repeat 2 {', '    if false { print(0) }',
-    '    elif true { continue }', '    print(1)', '}', 'print(2)',
-  ].join('\n')
-  assert.equal(await outputOf(program, [], { onStep: step => steps.push(step.line) }), '2\n')
-  assert.deepEqual(steps, [1, 2, 3, 3, 1, 2, 3, 3, 6])
+test('변수 표에서 복사한 값을 바꿔도 프로그램은 영향을 받지 않는다', async () => {
+  assert.equal(await outputOf('make n set 7\nprint(ask(), n)', ['입력'], {
+    onVariables: items => { items[0].data = 0 },
+  }), '입력 7\n')
+})
+
+async function session(code, stdin = '', read = () => assert.fail('예상하지 않은 입력 요청')) {
+  const messages = []
+  await runSession(code, stdin, {
+    signal: new AbortController().signal, read,
+    send: message => messages.push(message),
+  })
+  return messages
+}
+
+test('입력 줄의 빈칸과 빈 응답, CRLF를 유지하고 새 실행마다 처음부터 읽는다', async () => {
+  assert.deepEqual(inputLines(''), [])
+  assert.deepEqual(inputLines('\n'), [''])
+  assert.deepEqual(inputLines('  7 \r\n\r\n'), ['  7 ', ''])
+  for (let run = 0; run < 2; run++) {
+    const replies = await session('make code type string set ask()\nprint(code)', '007\n')
+    assert.equal(replies.at(-1).text, '007\n007\n')
+    assert.equal(replies.at(-1).variables[0].text, '"007"')
+  }
+})
+
+test('미리 적은 입력이 부족할 때만 콘솔에 요청하며 값과 출력을 한 번씩 전송한다', async () => {
+  const code = 'make a set ask("A ") \nmake b set ask("B ")\nprint(a + b)'
+  let calls = 0
+  const messages = await session(code, '2', () => { calls++; return '5' })
+  assert.equal(calls, 1)
+  assert.deepEqual(messages.map(m => [m.type, m.text, m.variables.map(v => v.text)]), [
+    ['input', 'A 2\nB ', ['2']], ['done', '5\n7\n', ['2', '5']],
+  ])
+})
+
+test('실행 전 오류는 입출력이 없으며 입력 종료 시에는 기존 출력과 변수를 남긴다', async () => {
+  const [failure] = await session('print("이전")\nif 1 {}')
+  assert.equal(failure.type, 'error')
+  assert.equal(failure.error.phase, 'compile')
+  assert.equal(failure.text, '')
+  const messages = await session('make n set 1\nprint(n)\nset n ask()', '', () => null)
+  assert.equal(messages[0].text, '1\n')
+  assert.equal(messages[1].error.name, 'InputError')
+  assert.equal(messages[1].variables[0].text, '1')
+})
+
+test('입력 대기 중 중지하면 다음 문장을 실행하지 않는다', async () => {
+  const controller = new AbortController()
+  const replies = []
+  await runSession('make n set 9\nset n ask()\nprint("금지")', '', {
+    signal: controller.signal,
+    send: message => replies.push(message),
+    read() { controller.abort(); return '10' },
+  })
+  assert.deepEqual(replies.map(m => m.type), ['input', 'stopped'])
+  assert.equal(replies[1].variables[0].text, '9')
+  assert.equal(replies[1].text, '')
+})
+
+test('큰 문자열은 변수 미리보기와 콘솔에만 제한을 두고 원래 값은 유지한다', async () => {
+  const [result] = await session('make a set "🍟" * 120000\nprint(a)\nprint(a == "🍟" * 120000)')
+  assert.equal(result.type, 'done')
+  assert.equal(result.truncated, true)
+  assert.ok(result.text.length <= 100000)
+  assert.ok(!/^[\uDC00-\uDFFF]/.test(result.text))
+  assert.ok(result.text.endsWith('\ntrue\n'))
+  assert.ok(result.variables[0].text.endsWith('…'))
+  assert.ok(result.variables[0].text.length < 170)
 })
 
 test('오류에 잘못된 자료형과 고치는 방법을 포함한다', async () => {
@@ -330,4 +394,30 @@ test('오류에 잘못된 자료형과 고치는 방법을 포함한다', async 
   await assert.rejects(outputOf('print("금액" + 3)'), { message: /string \+ int.*string\(\)/ })
   await assert.rejects(outputOf('print(missing)'), { message: /missing.*make/ })
   await assert.rejects(outputOf('print(ask() + 1)', ['문자']), { phase: 'runtime', message: /string \+ int/ })
+})
+
+function cli(args, input = '') {
+  return spawnSync(process.execPath, ['ffs.mjs', ...args], {
+    cwd: fileURLToPath(new URL('.', import.meta.url)),
+    input, encoding: 'utf8', timeout: 5000, windowsHide: true,
+  })
+}
+
+test('터미널은 두 줄의 입력을 순서대로 읽고 출력과 오류를 구분한다', () => {
+  const result = cli(['order.ffs'], '3\r\n10000\r\n')
+  assert.equal(result.status, 0)
+  assert.equal(result.stderr, '')
+  assert.match(result.stdout, /합계: 4500원\n거스름돈: 5500원/)
+  const bad = cli(['order.ffs'], '셋\n')
+  assert.equal(bad.status, 1)
+  assert.equal(bad.stdout, '주문 수량: ')
+  assert.match(bad.stderr, /order\.ffs:3:25 · InputError/)
+})
+
+test('터미널의 검사 모드는 입력을 요구하지 않으며 잘못된 호출과 파일 오류를 구별한다', () => {
+  const checked = cli(['--check', 'order.ffs'])
+  assert.equal(checked.status, 0)
+  assert.equal(checked.stdout + checked.stderr, '')
+  assert.equal(cli([]).status, 2)
+  assert.equal(cli(['__absent_ffs_file__.ffs']).status, 2)
 })

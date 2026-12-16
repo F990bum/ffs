@@ -1,6 +1,6 @@
 # FFS v0.2 문법
 
-[플레이그라운드](https://f990bum.github.io/ffs/)에서 **예제**를 고르고 실행하세요. 아래 내용은 한국어 명세 개정 02를 기준으로 한 사용 안내입니다.
+[플레이그라운드](https://f990bum.github.io/ffs/)에서 **예제**를 고르고 실행하세요. 아래 내용은 [한국어 명세 개정 02](https://docs.google.com/document/d/1ftjcQvVNLHMIR01PA1qXkkzbQiUCe3PL_zmQsIWIEvM/edit?usp=sharing)를 기준으로 한 사용 안내입니다.
 
 ```ffs
 make 영업중 type bool set 1

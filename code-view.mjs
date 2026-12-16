@@ -1,4 +1,4 @@
-import { compile, FFSError } from './interpreter.mjs'
+import { checkCode, cancelCheck } from './worker-client.mjs'
 import { enableEditorShortcuts } from './editor.mjs'
 import { highlight } from './highlight.mjs'
 
@@ -28,7 +28,6 @@ function paintRow() {
   cursor.style.top = top(cursorLine)
   mark.hidden = !marked
   if (marked) {
-    mark.dataset.kind = marked.kind
     mark.style.top = top(marked.line)
   }
   const current = cursor.hidden ? null : gutter.children[cursorLine - 1]
@@ -39,9 +38,9 @@ function paintRow() {
   }
   const target = marked && gutter.children[marked.line - 1]
   if (target !== markedNumber) {
-    markedNumber?.classList.remove('step', 'error')
+    markedNumber?.classList.remove('error')
     markedNumber = target
-    markedNumber?.classList.add(marked.kind)
+    markedNumber?.classList.add('error')
   }
 }
 
@@ -122,7 +121,6 @@ function offsetAt(line, column) {
 }
 
 function markToken() {
-  CSS.highlights?.delete('ffs-step')
   CSS.highlights?.delete('ffs-error')
   if (!marked) return
   let offset = offsetAt(marked.line, marked.column)
@@ -136,7 +134,7 @@ function markToken() {
     const width = node.data.codePointAt(offset) > 0xffff ? 2 : 1
     range.setStart(node, offset)
     range.setEnd(node, node.parentNode === mirror || offset ? offset + width : node.length)
-    if (CSS.highlights) CSS.highlights.set('ffs-' + marked.kind, new Highlight(range))
+    if (CSS.highlights) CSS.highlights.set('ffs-error', new Highlight(range))
     marked.range = range
     break
   }
@@ -162,21 +160,17 @@ export function lockSource(locked) {
   paintRow()
 }
 
-export function showStep(step) {
-  marked = step && { line: step.line, column: step.column, kind: 'step' }
-  markToken()
-  if (step) reveal(step.line, marked.range)
-  else paintRow()
-}
-
 export function resetDiagnostic() {
   clearTimeout(checkTimer)
+  cancelCheck()
   diagnostic.hidden = true
-  showStep(null)
+  marked = undefined
+  markToken()
+  paintRow()
 }
 
 export function showDiagnostic(error, revealLine = false) {
-  marked = { kind: 'error', line: error.line, column: error.column }
+  marked = { line: error.line, column: error.column }
   markToken()
   diagnostic.textContent = error.line + '행 ' + error.column + '열 · ' + error.name + ' · ' + error.message
   diagnostic.hidden = false
@@ -184,12 +178,8 @@ export function showDiagnostic(error, revealLine = false) {
   else paintRow()
 }
 
-function checkCode() {
-  try {
-    compile(source.value)
-  } catch (error) {
-    if (error instanceof FFSError) showDiagnostic(error)
-  }
+function checkSource() {
+  if (!source.readOnly) checkCode(source.value, showDiagnostic)
 }
 
 export function replaceCode(code) {
@@ -199,11 +189,11 @@ export function replaceCode(code) {
   source.scrollTop = 0
   source.scrollLeft = 0
   updateHighlight()
-  checkTimer = setTimeout(checkCode, 350)
+  checkTimer = setTimeout(checkSource, 350)
 }
 
 diagnostic.addEventListener('click', () => {
-  if (marked?.kind !== 'error') return
+  if (!marked) return
   const { line, column } = marked
   const start = offsetAt(line, column)
   source.focus({ preventScroll: true })
@@ -254,26 +244,30 @@ source.addEventListener('keydown', event => {
 lineDialog.querySelector('.icon-button').addEventListener('click', () => lineDialog.close())
 lineDialog.addEventListener('submit', event => {
   event.preventDefault()
-  const line = lineNumber.valueAsNumber
-  if (line > lines.length) return
-  lineDialog.close()
+  goToLine(lineNumber.valueAsNumber)
+})
+
+export function goToLine(line) {
+  if (!Number.isInteger(line) || line < 1 || line > lines.length) return
+  if (lineDialog.open) lineDialog.close()
   source.focus({ preventScroll: true })
   source.setSelectionRange(starts[line - 1], starts[line - 1])
   source.scrollLeft = 0
   reveal(line)
+  source.scrollIntoView({ block: 'nearest' })
   cursorPosition()
-})
+}
 
 enableEditorShortcuts(source)
 source.addEventListener('scroll', syncScroll)
 source.addEventListener('input', event => {
   resetDiagnostic()
   updateHighlight()
-  if (!event.isComposing) checkTimer = setTimeout(checkCode, 350)
+  if (!event.isComposing) checkTimer = setTimeout(checkSource, 350)
 })
 source.addEventListener('compositionend', () => {
   clearTimeout(checkTimer)
-  checkTimer = setTimeout(checkCode, 350)
+  checkTimer = setTimeout(checkSource, 350)
 })
 source.addEventListener('focus', cursorPosition)
 source.addEventListener('blur', paintRow)

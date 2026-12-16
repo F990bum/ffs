@@ -2,24 +2,22 @@ import { source, replaceCode } from './code-view.mjs'
 
 const examples = {
   order: [
-    'make open type bool set 1',
+    '# 감자튀김 주문 계산기',
     'make price set 1500',
+    'make count type int set ask("주문 수량: ")',
+    'make money type int set ask("받은 금액: ")',
     '',
-    'if open {',
-    '    make count type int set ask("주문 수량: ")',
-    '    make money type int set ask("받은 금액: ")',
-    '    make total set price * count',
-    '    print("-" * 16)',
-    '    if money >= total {',
-    '        print(f"합계: {total}원")',
-    '        print(f"거스름돈: {money - total}원")',
-    '    } else {',
-    '        print(f"부족한 금액: {total - money}원")',
-    '    }',
-    '    print("최대 구매 수량:", money // price)',
+    'make total set price * count',
+    'make change set money - total',
+    '',
+    'print("-" * 20)',
+    'print(f"합계: {total}원")',
+    'if change >= 0 {',
+    '    print(f"거스름돈: {change}원")',
     '} else {',
-    '    print("주문을 받지 않습니다.")',
+    '    print(f"부족한 금액: {-change}원")',
     '}',
+    'print("최대 구매 수량:", money // price)',
   ],
   loop: [
     'make n set 0',
@@ -71,6 +69,8 @@ const sampleInputs = { order: '3\n10000', branch: '1\n0' }
 const recentKey = 'ffs.v02.drafts'
 const saved = document.querySelector('#saved')
 const filename = document.querySelector('#filename')
+const fileInput = document.querySelector('#file-input')
+const openButton = document.querySelector('#open-file')
 const recent = document.querySelector('#recent')
 const picker = document.querySelector('#examples')
 const notice = document.querySelector('#notice')
@@ -83,6 +83,7 @@ let currentExample
 let saveTimer
 let noticeTimer
 let dirty = false
+let revision = 0
 
 export function notify(message) {
   clearTimeout(noticeTimer)
@@ -120,7 +121,7 @@ function saveDraft() {
   clearTimeout(saveTimer)
   if (!dirty) return
   activeId ??= 'draft-' + (crypto.randomUUID?.() ?? Date.now())
-  const draft = { id: activeId, code: source.value, updated: Date.now() }
+  const draft = { id: activeId, code: source.value, filename: filename.textContent, updated: Date.now() }
   try {
     // Read again before writing so another tab's recent programs are retained.
     drafts = [draft, ...storedDrafts().filter(entry => entry.id !== activeId)].slice(0, 3)
@@ -134,10 +135,13 @@ function saveDraft() {
   showDrafts()
 }
 
-function openProgram(code, label, example, id) {
+function openProgram(code, label, example, id, file) {
+  revision++
   activeId = id
   currentExample = example
-  filename.textContent = example && example !== 'blank' ? example + '.ffs' : 'main.ffs'
+  filename.textContent = typeof file === 'string' && file.endsWith('.ffs')
+    ? file : example && example !== 'blank' ? example + '.ffs' : 'main.ffs'
+  filename.title = filename.textContent
   saved.textContent = label
   picker.value = ''
   replaceCode(code)
@@ -180,17 +184,54 @@ export function setupPrograms(onChange) {
   }
   showDrafts()
   if (!openLink()) {
-    if (drafts.length) openProgram(drafts[0].code, '최근 코드 복원됨', undefined, drafts[0].id)
+    if (drafts.length) openProgram(drafts[0].code, '최근 코드 복원됨', undefined, drafts[0].id, drafts[0].filename)
     else openExample('order')
   }
   onChange()
 
   source.addEventListener('input', () => {
+    revision++
     clearLink()
     dirty = true
     saved.textContent = '저장 중…'
     clearTimeout(saveTimer)
     saveTimer = setTimeout(saveDraft, 400)
+  })
+  async function openFile(file) {
+    if (!file || source.readOnly) return
+    if (!/\.(ffs|txt)$/i.test(file.name)) {
+      notify('.ffs 또는 .txt 파일을 선택하세요.')
+      return
+    }
+    const requested = ++revision
+    let code
+    try {
+      code = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+    } catch {
+      notify('파일을 읽지 못했습니다. UTF-8 인코딩을 확인하세요.')
+      return
+    }
+    if (revision !== requested || source.readOnly) return
+    saveDraft()
+    clearLink()
+    openProgram(code, '로컬 파일', undefined, undefined, file.name.replace(/\.(txt|ffs)$/i, '.ffs'))
+    onChange()
+    source.focus()
+  }
+
+  openButton.addEventListener('click', () => fileInput.click())
+  fileInput.addEventListener('change', () => {
+    openFile(fileInput.files[0])
+    fileInput.value = ''
+  })
+  const editor = source.parentElement
+  editor.addEventListener('dragover', event => {
+    if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+  })
+  editor.addEventListener('drop', event => {
+    if (!event.dataTransfer.files.length) return
+    event.preventDefault()
+    openFile(event.dataTransfer.files[0])
   })
   window.addEventListener('pagehide', saveDraft)
   document.addEventListener('visibilitychange', () => {
@@ -202,7 +243,7 @@ export function setupPrograms(onChange) {
     saveDraft()
     const draft = drafts.find(entry => entry.id === key) ?? selected
     clearLink()
-    if (draft) openProgram(draft.code, '최근 코드 복원됨', undefined, draft.id)
+    if (draft) openProgram(draft.code, '최근 코드 복원됨', undefined, draft.id, draft.filename)
     else if (Object.hasOwn(examples, key)) openExample(key)
     onChange()
     source.focus()
@@ -238,8 +279,11 @@ copyUrl.addEventListener('click', async () => {
 })
 document.querySelector('#download').addEventListener('click', download)
 document.addEventListener('keydown', event => {
-  if (!document.querySelector('dialog[open]') && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+  if (event.isComposing || document.querySelector('dialog[open]') || !(event.ctrlKey || event.metaKey)) return
+  const key = event.key.toLowerCase()
+  if (key === 's' || (key === 'o' && !source.readOnly)) {
     event.preventDefault()
-    download()
+    if (key === 's') download()
+    else openButton.click()
   }
 })

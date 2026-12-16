@@ -4,24 +4,26 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta name="description" content="FFS 코드를 작성하고 한 단계씩 실행하며 변수와 출력을 확인하세요.">
+  <meta name="description" content="FFS 코드를 작성하고 실행하며 변수와 출력을 확인하세요.">
   <title>FFS v0.2 · French Fry Simulator</title>
-  <link rel="stylesheet" href="./style.css?v=0.2.1">
+  <link rel="stylesheet" href="./style.css?v=0.2.2">
   <script type="importmap">
     {
       "imports": {
-        "./programs.mjs": "./programs.mjs?v=0.2.1",
-        "./code-view.mjs": "./code-view.mjs?v=0.2.1",
-        "./interpreter.mjs": "./interpreter.mjs?v=0.2.1",
-        "./semantics.mjs": "./semantics.mjs?v=0.2.1",
-        "./editor.mjs": "./editor.mjs?v=0.2.1",
-        "./highlight.mjs": "./highlight.mjs?v=0.2.1",
+        "./worker-client.mjs": "./worker-client.mjs?v=0.2.2",
+        "./session.mjs": "./session.mjs?v=0.2.2",
+        "./programs.mjs": "./programs.mjs?v=0.2.2",
+        "./code-view.mjs": "./code-view.mjs?v=0.2.2",
+        "./interpreter.mjs": "./interpreter.mjs?v=0.2.2",
+        "./semantics.mjs": "./semantics.mjs?v=0.2.2",
+        "./editor.mjs": "./editor.mjs?v=0.2.2",
+        "./highlight.mjs": "./highlight.mjs?v=0.2.2",
         "./parser.mjs": "./parser.mjs?v=0.2",
         "./numbers.mjs": "./numbers.mjs?v=0.2"
       }
     }
   </script>
-  <script type="module" src="./playground.mjs?v=0.2.1"></script>
+  <script type="module" src="./playground.mjs?v=0.2.2"></script>
 </head>
 <body>
   <main>
@@ -32,7 +34,7 @@
         <span class="version">v0.2</span>
       </div>
       <nav aria-label="코드 도구">
-        <a href="https://github.com/F990bum/ffs/blob/main/specification.md" target="_blank" rel="noopener">언어 명세 <span aria-hidden="true">↗</span></a>
+        <a href="https://docs.google.com/document/d/1ftjcQvVNLHMIR01PA1qXkkzbQiUCe3PL_zmQsIWIEvM/edit?usp=sharing" target="_blank" rel="noopener noreferrer">문법 명세 <span aria-hidden="true">↗</span></a>
         <button type="button" id="share"><span class="link-icon" aria-hidden="true"></span>링크 공유</button>
       </nav>
     </header>
@@ -58,11 +60,8 @@
             </select>
           </div>
           <div class="actions execution">
-            <button type="button" id="step" title="한 단계씩 실행 (F10)">
-              <span class="step-icon" aria-hidden="true"></span><span id="step-label">한 단계씩</span>
-            </button>
             <button type="button" id="run" class="primary" title="Ctrl 또는 ⌘ + Enter">
-              <span class="play-icon" aria-hidden="true"></span><span id="run-label">실행</span>
+              <span class="play-icon" aria-hidden="true"></span>실행
             </button>
             <button type="button" id="stop" hidden><span class="stop-icon" aria-hidden="true"></span>중지</button>
           </div>
@@ -78,6 +77,8 @@
         <footer class="editor-footer">
           <span id="saved"></span>
           <button id="position" type="button" title="줄 번호로 이동 (Ctrl 또는 ⌘ + G)"></button>
+          <input type="file" id="file-input" accept=".ffs,.txt" hidden>
+          <button type="button" id="open-file" title="FFS 파일 열기 (Ctrl 또는 ⌘ + O)">파일 열기</button>
           <button type="button" id="download" title="FFS 파일 저장 (Ctrl 또는 ⌘ + S)"><span class="download-icon" aria-hidden="true"></span>다운로드</button>
         </footer>
       </section>
@@ -95,14 +96,13 @@
           <div class="screen">
             <div id="idle">
               <span>실행</span><span><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
-              <span>한 단계씩 실행</span><span><kbd>F10</kbd></span>
             </div>
             <pre id="output" role="log" aria-label="실행 결과" tabindex="0"></pre>
           </div>
           <form id="input-form" hidden>
             <label class="sr-only" for="input">입력값</label>
             <span class="prompt" aria-hidden="true">❯</span>
-            <input id="input" type="text" placeholder="값 입력" autocomplete="off" spellcheck="false">
+            <input id="input" type="text" autocapitalize="off" placeholder="값 입력" autocomplete="off" spellcheck="false">
             <button type="submit" class="primary">보내기</button>
             <button type="button" id="eof">입력 종료</button>
           </form>
@@ -111,18 +111,18 @@
         <section class="pane inspect" aria-label="입력과 변수">
           <header class="toolbar">
             <div role="tablist" aria-label="실행 도구">
-              <button id="stdin-tab" role="tab" aria-selected="true" aria-controls="stdin-pane">입력값</button>
+              <button id="stdin-tab" role="tab" aria-selected="true" aria-controls="stdin-pane">입력값<span id="input-count"></span></button>
               <button id="variables-tab" role="tab" aria-selected="false" aria-controls="variables-pane" tabindex="-1">변수<span id="var-count"></span></button>
             </div>
             <button id="prefill" type="button">예시 채우기</button>
           </header>
           <div id="stdin-pane" role="tabpanel" aria-labelledby="stdin-tab">
-            <textarea id="stdin" aria-label="미리 입력할 값" spellcheck="false" wrap="off" placeholder="ask()에 전달할 값을 한 줄씩 적어 두세요.&#10;비워 두면 실행 중에 입력할 수 있어요."></textarea>
+            <textarea id="stdin" autocapitalize="off" autocomplete="off" aria-label="미리 입력할 값" spellcheck="false" wrap="off" placeholder="ask()에 전달할 값을 한 줄씩 적어 두세요.&#10;비워 두면 실행 중에 입력할 수 있어요."></textarea>
           </div>
           <div id="variables-pane" role="tabpanel" aria-labelledby="variables-tab" tabindex="0" hidden>
             <p id="empty-variables">실행하면 변수의 자료형과 값을 볼 수 있어요.</p>
             <table hidden>
-              <thead><tr><th>이름</th><th>자료형</th><th>값</th></tr></thead>
+              <thead><tr><th>이름</th><th>자료형</th><th>값</th><th>선언</th></tr></thead>
               <tbody id="variables"></tbody>
             </table>
           </div>

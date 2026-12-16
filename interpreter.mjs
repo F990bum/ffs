@@ -121,24 +121,24 @@ class Runtime {
   constructor(program, io) {
     this.bindings = new Map()
     this.io = io
-    this.onStep = io.onStep
+    this.scopes = []
+    this.nextReport = 0
+    this.reportedFailure = false
     this.nextYield = performance.now() + 16
     this.policy = program.rules.overflow
     this.memory = new StringMemory(Math.min(program.rules.memorylimit, io.memoryLimit ?? defaultMemory))
   }
 
   variables() {
-    return Array.from(this.bindings, ([name, { item, pending }]) => ({
-      name,
-      type: item?.type ?? pending ?? 'undefined',
-      data: item?.data,
+    return this.scopes.flatMap((locals, depth) => locals.map(({ value: name, line }) => {
+      const { item, pending } = this.bindings.get(name)
+      return { name, line, depth, type: item?.type ?? pending ?? 'undefined', data: item?.data }
     }))
   }
 
-  async pause(token) {
-    const step = { line: token.line, column: token.column, variables: this.variables() }
-    if (await this.onStep(step) === false) this.onStep = undefined
-    this.io.signal?.throwIfAborted()
+  // Observers only see completed assignments. Never wait for a debugger or retain history.
+  report(reason) {
+    if (this.io.onVariables) this.io.onVariables(this.variables(), reason)
   }
 
   readVariable(name) {
@@ -244,7 +244,9 @@ class Runtime {
         case 'ask': {
           if (input && input.type !== 'string') typeError(token, 'runtime', 'ask 안내에는 문자열이 필요합니다.')
           const checkInput = size => this.memory.check(size, token)
+          this.report('input')
           const line = await this.io.read?.(input?.data ?? '', this.memory.remaining, checkInput)
+          this.io.signal?.throwIfAborted()
           if (line == null) throw new FFSError('InputError', '입력 스트림이 끝났습니다.', token)
           const raw = line.replace(/\r?\n$/, '')
           checkInput(utf8Size(raw, this.memory.remaining))
@@ -284,6 +286,11 @@ class Runtime {
     while (remaining > 0) {
       // Let timers and the playground's stop button run even in an empty loop.
       if (performance.now() >= this.nextYield) {
+        const now = performance.now()
+        if (this.io.onVariables && now >= this.nextReport) {
+          this.report('running')
+          this.nextReport = now + 80
+        }
         await new Promise(resolve => setTimeout(resolve, 0))
         this.nextYield = performance.now() + 16
       }
@@ -291,24 +298,32 @@ class Runtime {
       const control = await this.block(body)
       if (control === 'break') break
       remaining--
-      if (this.onStep && remaining > 0) await this.pause(statement.token)
       if (conditional && !await this.guard(expression)) break
     }
   }
 
   async block(statements, topLevel = false) {
     const locals = []
+    this.scopes.push(locals)
     try {
       for (const statement of statements) {
         this.io.signal?.throwIfAborted()
-        if (this.onStep) await this.pause(statement.token)
         const control = await this.execute(statement)
-        if (statement.kind === 'make') locals.push(statement.name.value)
+        if (statement.kind === 'make') locals.push(statement.name)
         if (control) return control
       }
+      this.io.signal?.throwIfAborted()
       if (topLevel && this.io.onFinish) this.io.onFinish(this.variables())
+    } catch (error) {
+      // Capture the innermost scope once, before finally removes its locals.
+      if (!this.reportedFailure) {
+        this.reportedFailure = true
+        this.report(this.io.signal?.aborted ? 'stopped' : 'error')
+      }
+      throw error
     } finally {
-      for (const name of locals) {
+      this.scopes.pop()
+      for (const { value: name } of locals) {
         this.memory.release(this.bindings.get(name).item)
         this.bindings.delete(name)
       }
@@ -321,9 +336,6 @@ class Runtime {
     if (kind === 'repeat') return this.repeat(statement)
     if (kind === 'if') {
       for (const arm of statement.arms) {
-        if (this.onStep && arm !== statement.arms[0] && arm.condition) {
-          await this.pause(location(arm.condition))
-        }
         if (!arm.condition || await this.guard(arm.condition)) return this.block(arm.body)
       }
       return
