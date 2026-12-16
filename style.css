@@ -284,6 +284,54 @@ body.resizing, body.resizing * { cursor: var(--drag-cursor) !important; user-sel
 .syntax-bracket-1 { color: #da70d6; }
 .syntax-bracket-2 { color: #179fff; }
 .syntax-unmatched { color: #ff939b; }
+::highlight(ffs-match) { background-color: #b98b364f; }
+::highlight(ffs-current) { background-color: #f7c665; color: #211909; }
+::highlight(ffs-selection) { background-color: #345986; color: white; }
+#extra-cursors { position: absolute; inset: 0 0 0 var(--gutter); overflow: hidden; pointer-events: none; }
+#extra-cursors i { position: absolute; width: 2px; background: #b5d9ff; }
+.editor-pane { container-type: size; }
+#edit-tools {
+  flex: none;
+  padding: 0 14px 12px;
+  border-top: 1px solid #424250;
+  background: var(--surface);
+  font-size: 12px;
+}
+#edit-tools header, .tool-modes, .tool-row, .find-field { display: flex; align-items: center; }
+#edit-tools header { height: 39px; gap: 12px; margin-bottom: 5px; }
+#edit-tools button { font-size: 12px; height: 32px; padding: 0 11px; }
+#edit-tools .tool-modes { gap: 16px; height: 100%; }
+#edit-tools .tool-modes button, #edit-tools header #close-tools {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+}
+#edit-tools .tool-modes button { height: 100%; border-bottom: 2px solid transparent; border-radius: 0; }
+#edit-tools .tool-modes button[aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
+#edit-tools header #close-tools { width: 26px; height: 26px; font-size: 18px; }
+#edit-tools header #close-tools:hover, #edit-tools .tool-modes button:hover { color: white; }
+#tool-status { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+#tool-status.error { color: #ffacb5; }
+.tool-row { gap: 7px; }
+#replace-row { margin-top: 7px; }
+.tool-row input, .find-field { flex: 1; min-width: 0; height: 32px; border: 1px solid #40404e; background: var(--editor); border-radius: 6px; }
+.tool-row input { font: 14px var(--mono); padding: 0 10px; }
+.tool-row input:focus, .find-field:focus-within { outline: 1px solid var(--accent); outline-offset: -1px; }
+.tool-row input::placeholder { color: #9393aa; font: 12px system-ui, sans-serif; }
+#find-text { border: none; background: transparent; outline: none; }
+#edit-tools .find-field button { height: 24px; width: 27px; padding: 0; background: transparent; color: #bdbdce; border-color: transparent; margin-right: 3px; font: 14px/1 var(--mono); border-radius: 4px; }
+#edit-tools .find-field button:hover { background: #30303e; }
+#edit-tools .find-field button[aria-pressed="true"] { background: #534328; border-color: #9b7940; color: var(--accent); }
+#match-word { text-decoration: underline; text-underline-offset: 3px; }
+#edit-tools #find-prev, #edit-tools #find-next { width: 34px; padding: 0; font-size: 17px; }
+#edit-tools #line-row { gap: 12px; }
+#edit-tools #line-row button { min-width: 64px; }
+#open-find span { width: 11px; height: 11px; position: relative; border: 1.5px solid; border-radius: 50%; }
+#open-find span::after { content: ""; position: absolute; height: 1.5px; width: 6px; background: currentColor; transform: rotate(45deg); bottom: -2px; right: -4px; }
+#selection-count, #open-find[aria-expanded="true"] { color: var(--accent); white-space: nowrap; }
+#saved:has(+ #selection-count:not([hidden])) { display: none; }
+#selection-count { margin-right: auto; }
 .editor-footer {
   gap: 15px;
   min-height: 39px;
@@ -295,8 +343,8 @@ body.resizing, body.resizing * { cursor: var(--drag-cursor) !important; user-sel
 }
 #saved { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #position { font-variant-numeric: tabular-nums; }
-#open-file, #position, #download, #prefill, .icon-button, [role=tab] { background: transparent; color: var(--muted); padding: 0; border: 0; font-size: 12px; }
-#open-file:hover:enabled, #position:hover, #download:hover, #prefill:hover, [role=tab]:hover { background: transparent; color: white; }
+#open-find, #open-file, #position, #download, #prefill, .icon-button, [role=tab] { background: transparent; color: var(--muted); padding: 0; border: 0; font-size: 12px; }
+#open-find:hover, #open-file:hover:enabled, #position:hover, #download:hover, #prefill:hover, [role=tab]:hover { background: transparent; color: white; }
 #download { padding-left: 15px; border-left: 1px solid var(--border); height: 17px; border-radius: 0; }
 #diagnostic {
   flex: none;
@@ -377,9 +425,6 @@ dialog { color: inherit; width: min(440px, 94vw); padding: 22px; background: var
 dialog::backdrop { background: #06060ba6; }
 dialog header { justify-content: space-between; }
 dialog h2 { font-size: 17px; }
-#line-dialog { width: min(340px, 94vw); }
-#line-dialog label { display: block; margin: 15px 0 8px; color: var(--muted); font-size: 13px; }
-#line-number { background: var(--editor); flex: 1; min-width: 0; font: 15px var(--mono); }
 dialog p { color: #c4c4d6; font-size: 13px; line-height: 1.7; }
 #share-url { background: var(--editor); width: 100%; font: 13px var(--mono); }
 #copy-url { margin: 16px 0 0 auto; }
@@ -463,6 +508,34 @@ dialog p { color: #c4c4d6; font-size: 13px; line-height: 1.7; }
 }
 @media (max-width: 355px) {
   .version, nav a span { display: none; }
+}
+@container (max-width: 450px) {
+  #edit-tools { padding: 0 9px 9px; }
+  #edit-tools header { gap: 6px; height: 35px; }
+  #edit-tools .tool-modes { gap: 11px; }
+  #edit-tools button { padding-inline: 7px; }
+  .tool-row { gap: 5px; }
+  #tool-status { font-size: 11px; }
+  .editor-footer { gap: 9px; padding-inline: 9px; }
+  #open-find span { display: none; }
+  #download { padding-left: 8px; }
+  #saved { font-size: 11px; }
+  #selection-count:not([hidden]) ~ #position { display: none; }
+}
+@container (max-width: 340px) {
+  #saved { display: none; }
+  #open-find, #selection-count { margin-right: auto; }
+  #tool-status { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+}
+.editor-pane:has(#edit-tools:not([hidden])) #diagnostic { max-height: 50px; }
+@container (max-height: 365px) {
+  .editor-pane:has(#edit-tools:not([hidden])) .toolbar { min-height: 43px; padding-block: 4px; }
+  .editor-pane:has(#edit-tools:not([hidden])) .code-editor { --pad: 6px; }
+  .editor-pane:has(#edit-tools:not([hidden])) #diagnostic { max-height: 32px; padding-block: 4px; }
+  #edit-tools { padding-block-end: 6px; }
+  #edit-tools header { height: 31px; margin-bottom: 4px; }
+  #replace-row { margin-top: 4px; }
+  .editor-footer { min-height: 32px; }
 }
 @media (forced-colors: active) {
   .splitter::before { background: ButtonText; }

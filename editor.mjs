@@ -1,15 +1,17 @@
 import { scanLine } from './lexer.mjs'
 
 // Keep edits in the textarea's native undo history where supported.
-function replaceRange(editor, from, to, text, start, end = start) {
+export function replaceRange(editor, from, to, text, start, end = start) {
   const direction = editor.selectionDirection
   editor.setSelectionRange(from, to)
   const command = text ? 'insertText' : 'delete'
-  if (!document.execCommand?.(command, false, text)) {
+  const native = document.execCommand?.(command, false, text)
+  if (!native) {
     editor.setRangeText(text, from, to)
     editor.dispatchEvent(new Event('input', { bubbles: true }))
   }
   editor.setSelectionRange(start, end, direction)
+  return native
 }
 
 function lineStart(text, position) {
@@ -57,7 +59,7 @@ function indentBlock(event, editor, start, end) {
 }
 
 function handlePair(event) {
-  if (!event.cancelable || event.isComposing || event.currentTarget.readOnly) return
+  if (event.defaultPrevented || !event.cancelable || event.isComposing || event.currentTarget.readOnly) return
   const editor = event.currentTarget
   const { value, selectionStart: start, selectionEnd: end } = editor
   const key = event.data

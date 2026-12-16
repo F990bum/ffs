@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { run } from './interpreter.mjs'
 import { inputLines, runSession } from './session.mjs'
 import { highlight } from './highlight.mjs'
+import { wordAt, findMatches, selectNext, planEdit } from './search.mjs'
 
 function outputOf(source, inputs = [], options = {}) {
   let output = ''
@@ -420,4 +421,64 @@ test('터미널의 검사 모드는 입력을 요구하지 않으며 잘못된 �
   assert.equal(checked.stdout + checked.stderr, '')
   assert.equal(cli([]).status, 2)
   assert.equal(cli(['__absent_ffs_file__.ffs']).status, 2)
+})
+
+test('찾기는 특수문자를 그대로 인식하고 편집기와 동일한 위치를 사용한다', () => {
+  assert.deepEqual(findMatches('🍟 [.*] [.*]', '[.*]'), [{ start: 3, end: 7 }, { start: 8, end: 12 }])
+  assert.deepEqual(findMatches('a\nb', ''), [])
+  assert.equal(findMatches('print("x")\nprint("x")', '("x")').length, 2)
+  assert.equal(findMatches('aaaaa', 'aa').length, 2)
+})
+
+test('영문과 한글을 찾을 때 대소문자와 단어 단위 옵션을 각각 적용한다', () => {
+  const code = 'price Price unit_price price2 가격 가격표'
+  assert.equal(findMatches(code, 'price').length, 4)
+  assert.equal(findMatches(code, 'price', true).length, 3)
+  assert.equal(findMatches(code, 'price', false, true).length, 2)
+  assert.equal(findMatches(code, 'price', true, true).length, 1)
+  assert.equal(findMatches(code, '가격', false, true).length, 1)
+})
+
+test('Ctrl+D는 커서가 위치한 줄에서 단어 전체를 선택한다', () => {
+  const text = 'x\n단가_2 + 🍟'
+  assert.deepEqual(wordAt(text, 2), { start: 2, end: 6 })
+  assert.deepEqual(wordAt(text, 6), { start: 2, end: 6 })
+  assert.equal(wordAt(text, 7), undefined)
+  assert.equal(wordAt('a\n\nb', 2), undefined)
+})
+
+test('Ctrl+D는 동일한 단어만 선택하며 처음으로 돌아오면 중복 선택하지 않는다', () => {
+  const text = 'a a A a_1 a'
+  const ranges = [wordAt(text, 2)]
+  ranges.push(selectNext(text, ranges, true))
+  ranges.push(selectNext(text, ranges, true))
+  assert.deepEqual(ranges.map(r => r.start), [2, 10, 0])
+  assert.equal(selectNext(text, ranges, true), undefined)
+})
+
+test('직접 선택하면 단어 일부도 찾으며 범위가 겹치지 않는다', () => {
+  const ranges = [{ start: 1, end: 3 }]
+  ranges.push(selectNext('aaaaa', ranges, false))
+  assert.deepEqual(ranges[1], { start: 3, end: 5 })
+  assert.equal(selectNext('aaaaa', ranges, false), undefined)
+  assert.deepEqual(selectNext('a a2', [{ start: 0, end: 1 }], false), { start: 2, end: 3 })
+})
+
+test('다중 편집은 선택 사이의 코드와 마지막으로 추가한 커서를 유지한다', () => {
+  const code = 'a\nx a a'
+  const ranges = findMatches(code, 'a')
+  ranges.push(ranges.shift())
+  const edit = planEdit(code, ranges, '단가')
+  assert.equal(edit.text, '단가\nx 단가 단가')
+  assert.deepEqual(edit.cursors.map(r => r.start), [7, 10, 2])
+  const second = planEdit(edit.text, edit.cursors, '2')
+  assert.equal(edit.text.slice(0, second.start) + second.text, '단가2\nx 단가2 단가2')
+})
+
+test('모두 바꾸기는 입력한 텍스트를 그대로 쓰며 인접한 항목을 지우면 커서를 합친다', () => {
+  const ranges = findMatches('xx', 'x')
+  assert.equal(planEdit('xx', ranges, '$&x').text, '$&x$&x')
+  assert.deepEqual(planEdit('xx', ranges, ''), {
+    start: 0, end: 2, text: '', cursors: [{ start: 0, end: 0 }],
+  })
 })

@@ -6,17 +6,20 @@
   <meta name="color-scheme" content="dark">
   <meta name="description" content="FFS 코드를 작성하고 실행하며 변수와 출력을 확인하세요.">
   <title>FFS v0.2 · French Fry Simulator</title>
-  <link rel="stylesheet" href="./style.css?v=0.2.3">
+  <link rel="stylesheet" href="./style.css?v=0.2.4">
   <script type="importmap">
     {
       "imports": {
         "./worker-client.mjs": "./worker-client.mjs?v=0.2.2",
         "./session.mjs": "./session.mjs?v=0.2.2",
         "./programs.mjs": "./programs.mjs?v=0.2.2",
-        "./code-view.mjs": "./code-view.mjs?v=0.2.3",
+        "./code-view.mjs": "./code-view.mjs?v=0.2.4",
         "./interpreter.mjs": "./interpreter.mjs?v=0.2.2",
         "./semantics.mjs": "./semantics.mjs?v=0.2.2",
-        "./editor.mjs": "./editor.mjs?v=0.2.2",
+        "./editor.mjs": "./editor.mjs?v=0.2.4",
+        "./search.mjs": "./search.mjs?v=0.2.4",
+        "./edit-tools.mjs": "./edit-tools.mjs?v=0.2.4",
+        "./multi-edit.mjs": "./multi-edit.mjs?v=0.2.4",
         "./highlight.mjs": "./highlight.mjs?v=0.2.2",
         "./parser.mjs": "./parser.mjs?v=0.2",
         "./numbers.mjs": "./numbers.mjs?v=0.2"
@@ -113,12 +116,45 @@
           <div id="row-mark" hidden></div>
           <div id="gutter" aria-hidden="true" title="클릭으로 줄 선택 · Shift+클릭으로 범위 선택"></div>
           <pre id="source-highlight" aria-hidden="true" dir="ltr"></pre>
+          <div id="extra-cursors" aria-hidden="true"></div>
           <textarea id="source" aria-label="코드" spellcheck="false" dir="ltr" wrap="off" autocapitalize="off" autocomplete="off"></textarea>
         </div>
         <button type="button" id="diagnostic" hidden title="오류 위치로 이동"></button>
+        <section id="edit-tools" aria-label="검색과 줄 이동" hidden>
+          <header>
+            <div class="tool-modes" role="group" aria-label="편집 도구">
+              <button type="button" data-mode="find" title="찾기 (Ctrl+F)" aria-pressed="false">찾기</button>
+              <button type="button" data-mode="replace" title="바꾸기 (Ctrl+H)" aria-pressed="false">바꾸기</button>
+              <button type="button" data-mode="line" title="줄 이동 (Ctrl+G)" aria-pressed="false">줄 이동</button>
+            </div>
+            <span id="tool-status" role="status"></span>
+            <button type="button" id="close-tools" aria-label="패널 닫기" title="닫기 (Esc)">×</button>
+          </header>
+          <div id="find-row" class="tool-row">
+            <div class="find-field">
+              <input id="find-text" aria-label="찾을 내용" placeholder="찾을 내용" autocapitalize="off" autocomplete="off" spellcheck="false">
+              <button type="button" id="match-case" aria-label="대소문자 구분" title="대소문자 구분" aria-pressed="false">Aa</button>
+              <button type="button" id="match-word" aria-label="단어 단위로 찾기" title="단어 단위로 찾기" aria-pressed="false">ab</button>
+            </div>
+            <button type="button" id="find-prev" aria-label="이전 결과" title="이전 결과 (Shift+Enter)">↑</button>
+            <button type="button" id="find-next" aria-label="다음 결과" title="다음 결과 (Enter)">↓</button>
+          </div>
+          <div id="replace-row" class="tool-row" hidden>
+            <input id="replace-text" aria-label="바꿀 내용" placeholder="바꿀 내용" autocapitalize="off" autocomplete="off" spellcheck="false">
+            <button type="button" id="replace-one" aria-label="현재 항목 바꾸기" title="현재 항목 바꾸기 (Enter)">바꾸기</button>
+            <button type="button" id="replace-all">모두 바꾸기</button>
+          </div>
+          <form id="line-row" class="tool-row" hidden>
+            <label for="line-number">줄 번호</label>
+            <input id="line-number" inputmode="numeric" autocomplete="off" aria-describedby="tool-status">
+            <button class="primary" type="submit">이동</button>
+          </form>
+        </section>
         <footer class="editor-footer">
           <span id="saved"></span>
-          <button id="position" type="button" title="줄 번호로 이동 (Ctrl 또는 ⌘ + G)"></button>
+          <span id="selection-count" role="status" hidden></span>
+          <button id="open-find" type="button" title="찾기 및 바꾸기 (Ctrl+F / Ctrl+H)" aria-label="찾기 및 바꾸기" aria-controls="edit-tools" aria-expanded="false"><span aria-hidden="true"></span>찾기</button>
+          <button id="position" aria-controls="edit-tools" type="button" title="줄 번호로 이동 (Ctrl 또는 ⌘ + G)"></button>
           <input type="file" id="file-input" accept=".ffs,.txt" hidden>
           <button type="button" id="open-file" title="FFS 파일 열기 (Ctrl 또는 ⌘ + O)">파일 열기</button>
           <button type="button" id="download" title="FFS 파일 저장 (Ctrl 또는 ⌘ + S)"><span class="download-icon" aria-hidden="true"></span>다운로드</button>
@@ -175,16 +211,6 @@
         </section>
       </div>
     </div>
-    <dialog id="line-dialog" aria-labelledby="line-title">
-      <form method="dialog">
-        <header><h2 id="line-title">줄 번호로 이동</h2><button type="button" class="icon-button" aria-label="닫기">×</button></header>
-        <label for="line-number">줄 번호 <span id="line-limit"></span></label>
-        <div class="actions">
-          <input id="line-number" type="number" min="1" required inputmode="numeric">
-          <button class="primary">이동</button>
-        </div>
-      </form>
-    </dialog>
     <dialog id="share-dialog" aria-labelledby="share-title">
       <form method="dialog">
         <header><h2 id="share-title">코드 링크 공유</h2><button class="icon-button" aria-label="닫기">×</button></header>

@@ -1,5 +1,7 @@
 import { checkCode, cancelCheck } from './worker-client.mjs'
 import { enableEditorShortcuts } from './editor.mjs'
+import { setupEditTools } from './edit-tools.mjs'
+import { setupMultiEdit } from './multi-edit.mjs'
 import { highlight } from './highlight.mjs'
 
 export const source = document.querySelector('#source')
@@ -9,8 +11,8 @@ const cursor = document.querySelector('#cursor-row')
 const mark = document.querySelector('#row-mark')
 const diagnostic = document.querySelector('#diagnostic')
 const position = document.querySelector('#position')
-const lineDialog = document.querySelector('#line-dialog')
-const lineNumber = document.querySelector('#line-number')
+const extraCursors = document.querySelector('#extra-cursors')
+const selectionCount = document.querySelector('#selection-count')
 
 let lineHeight
 let padding
@@ -49,6 +51,7 @@ function syncScroll() {
   mirror.scrollLeft = source.scrollLeft
   gutter.scrollTop = source.scrollTop
   paintRow()
+  if (hits.length || selections.length) queuePaint()
 }
 
 // Keep the top source line stable when the user changes text metrics.
@@ -110,6 +113,7 @@ function updateHighlight() {
   }
   fragment.append(plainText + '\u200b')
   mirror.replaceChildren(fragment)
+  textNodes = undefined
   lines = source.value.split('\n')
   starts = [0]
   for (let i = 1; i < lines.length; i++) starts.push(starts[i - 1] + lines[i - 1].length + 1)
@@ -158,10 +162,11 @@ function reveal(line, range) {
     source.scrollTop = Math.max(0, y - source.clientHeight / 3)
   }
   if (range) {
-    const { left } = range.getBoundingClientRect()
+    const { left, width } = range.getBoundingClientRect()
     const x = left - mirror.getBoundingClientRect().left
-    if (x < 8 || x > source.clientWidth - 24) {
-      source.scrollLeft = Math.max(0, mirror.scrollLeft + x - source.clientWidth / 3)
+    if (x < 8 || x + width > source.clientWidth - 12) {
+      const margin = Math.max(8, Math.min(source.clientWidth / 3, source.clientWidth - width - 12))
+      source.scrollLeft = Math.max(0, mirror.scrollLeft + x - margin)
     }
   }
   syncScroll()
@@ -169,6 +174,8 @@ function reveal(line, range) {
 
 export function lockSource(locked) {
   source.readOnly = locked
+  if (locked) multi.clear()
+  tools.refresh()
   paintRow()
 }
 
@@ -195,6 +202,8 @@ function checkSource() {
 }
 
 export function replaceCode(code) {
+  multi.reset()
+  tools.close(false)
   resetDiagnostic()
   source.value = code
   source.setSelectionRange(0, 0)
@@ -218,6 +227,7 @@ diagnostic.addEventListener('click', () => {
 gutter.addEventListener('mousedown', event => event.preventDefault())
 gutter.addEventListener('click', event => {
   if (event.target === gutter) return
+  multi.clear()
   const line = Number(event.target.textContent)
   const anchorOffset = source.selectionDirection === 'backward'
     ? Math.max(source.selectionStart, source.selectionEnd - 1)
@@ -237,31 +247,111 @@ gutter.addEventListener('wheel', event => {
   if (old !== source.scrollTop) event.preventDefault()
 }, { passive: false })
 
-function openLineDialog() {
-  lineNumber.max = lines.length
-  lineNumber.value = cursorLine
-  document.querySelector('#line-limit').textContent = '(1–' + lines.length + ')'
-  lineDialog.showModal()
-  lineNumber.focus()
-  lineNumber.select()
+// Map textarea offsets to the text nodes of the syntax-coloured mirror.
+// Build the index only when a search or multiple selection needs it.
+let textNodes
+let hits = []
+let activeHit
+let selections = []
+let pendingPaint = false
+
+function rangeFor({ start, end }) {
+  if (!textNodes) {
+    const walker = document.createTreeWalker(mirror, NodeFilter.SHOW_TEXT)
+    textNodes = []
+    let offset = 0
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      textNodes.push({ node, offset })
+      offset += node.length
+    }
+  }
+  function at(index) {
+    let low = 0
+    let high = textNodes.length
+    while (low + 1 < high) {
+      const mid = (low + high) >> 1
+      if (textNodes[mid].offset > index) high = mid
+      else low = mid
+    }
+    const { node, offset } = textNodes[low]
+    return [node, index - offset]
+  }
+  const range = document.createRange()
+  range.setStart(...at(start))
+  range.setEnd(...at(end))
+  return range
 }
 
-position.addEventListener('click', openLineDialog)
-source.addEventListener('keydown', event => {
-  if (!event.isComposing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'g') {
-    event.preventDefault()
-    openLineDialog()
-  }
+function queuePaint() {
+  if (pendingPaint) return
+  pendingPaint = true
+  requestAnimationFrame(() => {
+    pendingPaint = false
+    const from = starts[Math.max(0, Math.floor(source.scrollTop / lineHeight) - 2)] ?? 0
+    const to = starts[Math.ceil((source.scrollTop + source.clientHeight) / lineHeight) + 2] ?? Infinity
+    const visible = range => range.end >= from && range.start < to
+    function mark(name, ranges) {
+      if (!CSS.highlights) return
+      if (!ranges.length) return CSS.highlights.delete(name)
+      const layer = new Highlight()
+      for (const r of ranges) {
+        if (visible(r) && r.start !== r.end) layer.add(rangeFor(r))
+      }
+      CSS.highlights.set(name, layer)
+    }
+    mark('ffs-match', hits)
+    mark('ffs-current', activeHit ? [activeHit] : [])
+    mark('ffs-selection', selections)
+    const fragment = document.createDocumentFragment()
+    if (selections.length) {
+      const box = extraCursors.getBoundingClientRect()
+      for (const caret of selections.slice(0, -1)) {
+        if (!visible(caret) || caret.start !== caret.end) continue
+        const rect = rangeFor(caret).getBoundingClientRect()
+        const cursor = document.createElement('i')
+        cursor.style.left = rect.left - box.left + 'px'
+        cursor.style.top = rect.top - box.top + 'px'
+        cursor.style.height = rect.height + 'px'
+        fragment.append(cursor)
+      }
+    }
+    extraCursors.replaceChildren(fragment)
+  })
+}
+
+function selectRange(range) {
+  source.setSelectionRange(range.start, range.end)
+  reveal(lineAt(range.start), rangeFor(range))
+  cursorPosition()
+}
+
+const multi = setupMultiEdit(source, {
+  select: selectRange,
+  closeTools: () => tools.close(false),
+  show(ranges) {
+    selections = ranges
+    selectionCount.hidden = !ranges.length
+    selectionCount.textContent = ranges.length + (ranges[0]?.start === ranges[0]?.end ? '개 커서' : '개 선택')
+    queuePaint()
+  },
 })
-lineDialog.querySelector('.icon-button').addEventListener('click', () => lineDialog.close())
-lineDialog.addEventListener('submit', event => {
-  event.preventDefault()
-  goToLine(lineNumber.valueAsNumber)
+
+const tools = setupEditTools(source, {
+  select: selectRange,
+  clearSelections: multi.clear,
+  goToLine,
+  currentLine: () => cursorLine,
+  lineCount: () => lines.length,
+  highlight(ranges, current) {
+    hits = ranges
+    activeHit = current
+    queuePaint()
+  },
 })
 
 export function goToLine(line) {
   if (!Number.isInteger(line) || line < 1 || line > lines.length) return
-  if (lineDialog.open) lineDialog.close()
+  multi.clear()
   source.focus({ preventScroll: true })
   source.setSelectionRange(starts[line - 1], starts[line - 1])
   source.scrollLeft = 0
@@ -275,6 +365,7 @@ source.addEventListener('scroll', syncScroll)
 source.addEventListener('input', event => {
   resetDiagnostic()
   updateHighlight()
+  tools.refresh()
   if (!event.isComposing) checkTimer = setTimeout(checkSource, 350)
 })
 source.addEventListener('compositionend', () => {
