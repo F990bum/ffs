@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { run } from './interpreter.mjs'
+import { decodeSource } from './parser.mjs?v=0.2.5'
 import { inputLines, runSession } from './session.mjs'
 import { highlight } from './highlight.mjs'
 import { wordAt, findMatches, selectNext, planEdit } from './search.mjs'
@@ -19,12 +20,12 @@ function outputOf(source, inputs = [], options = {}) {
 
 const conformance = [
   ['make a\nprint(typeof(a))', 'undefined\n'],
-  ['make a\nprint(a)', { name: 'UndefinedValueError' }],
+  ['make a\nprint(a)', { name: 'UndefinedValueError', phase: 'runtime' }],
   ['make a set 10\nset a type float to a\nprint(a)', '10.0\n'],
   ['make a\nset a 3 type float\nprint(a)', '3.0\n'],
   ['make a set "10" type int', { name: 'TypeError', phase: 'compile' }],
   ['make a\nset a', { name: 'SyntaxError', phase: 'compile' }],
-  ['make a set "12"\nsetclass(a, int)\nprint(a + 1)', '13\n'],
+  ['make a set "12"\nsettype(a, int)\nprint(a + 1)', '13\n'],
   ['make a set 10\nset a to "x"\nprint(valueof(a))', 'x\n'],
   ['print(-7 // 3, -7 % 3)', '-3 2\n'],
   ['print(2 ** 3 ** 2)', '512\n'],
@@ -32,14 +33,14 @@ const conformance = [
   ['print("a" + 3)', { name: 'TypeError', phase: 'compile' }],
   ['make a set ask()\nprint(a + 10)', '15\n', ['5']],
   ['print(typeof(-2147483648), typeof(2147483648))', 'int float\n'],
-  ['rule overflow error\nprint(2147483647 + 1)', { name: 'IntegerOverflowError' }],
-  ['rule memorylimit 10 B\nprint("감" * 4)', { name: 'MemoryLimitError' }],
+  ['rule overflow error\nprint(2147483647 + 1)', { name: 'IntegerOverflowError', phase: 'runtime' }],
+  ['rule memorylimit 10 B\nprint("감" * 4)', { name: 'MemoryLimitError', phase: 'runtime' }],
   ['print("#", 10 // 2) # 끝', '# 5\n'],
   ['print()\nprint("끝")', '\n끝\n'],
   ['make a type int\nset a to "1"', { name: 'TypeError', phase: 'compile' }],
   ['make a type int set 5\nset a "1"\nprint(typeof(a))', 'string\n'],
   ['make a type bool set 1\nprint(a)', 'true\n'],
-  ['make a set 0\nsetclass(a, bool)\nprint(a, typeof(a))', 'false bool\n'],
+  ['make a set 0\nsettype(a, bool)\nprint(a, typeof(a))', 'false bool\n'],
   ['print(bool("false"), bool(1))', 'false true\n'],
   ['make a type bool set "true"', { name: 'TypeError', phase: 'compile' }],
   ['if (true) then run { print(3) }', '3\n'],
@@ -66,13 +67,73 @@ const conformance = [
   ['make a type bool set 1\nset a 1\nif a {}', { name: 'TypeError', phase: 'compile' }],
   ['repeat 1 { print("한 번") }', '한 번\n'],
   ['if false {} else if 0 {}', { name: 'TypeError', phase: 'compile' }],
+  ['rep 5 { print(1) }', '1\n1\n1\n1\n1\n'],
+  ['rep (5) { print(1) }', '1\n1\n1\n1\n1\n'],
+  ['rep (5 times) { print(1) }', '1\n1\n1\n1\n1\n'],
+  ['rep (5) times { print(1) }', '1\n1\n1\n1\n1\n'],
+  ['rep (((((((5)))))) times) { print(1) }', '1\n1\n1\n1\n1\n'],
+  ['repeat (2 times) { print(1) }', '1\n1\n'],
+  ['rep { break }', ''],
+  ['make n set 2\nrep (n > 0) { set n n - 1 }\nprint(n)', '0\n'],
+  ['rep () {}', { name: 'SyntaxError', phase: 'compile' }],
+  ['rep (true times) {}', { name: 'TypeError', phase: 'compile' }],
+  ['rep (5 times) times {}', { name: 'SyntaxError', phase: 'compile' }],
+  ['make rep set 1', { name: 'SyntaxError', phase: 'compile' }],
+  ['make ifready set 1\nprint(ifready)', '1\n'],
+  ['make 감자_수2 set 3\nprint(감자_수2)', '3\n'],
+  ['make x set 1\nif false { make x }', { name: 'RedeclarationError', phase: 'compile' }],
+  ['make x set x', { name: 'NameError', phase: 'compile' }],
+  ['if true { make a } else { make a }', ''],
+  ['print(false && 1)', { name: 'TypeError', phase: 'compile' }],
+  ['print(false && ask())', 'false\n'],
+  ['print(a)\nprint(1 + )', { name: 'SyntaxError', phase: 'compile', line: 2, column: 11 }],
+  ['make a type int\nprint(typeof((a)))', 'int\n'],
+  ['make a\nprint(typeof(valueof(a)))', { name: 'UndefinedValueError', phase: 'runtime' }],
+  ['print(typeof(-(2147483648)))', 'float\n'],
+  ['print(typeof(- 2147483648))', 'int\n'],
+  ['rule overflow error\nprint(-2147483648 % -1)', '0\n'],
+  ['print(7 // -3, 7 % -3)', '-3 -2\n'],
+  ['print(-7.5 // 2, -7.5 % 2)', '-4.0 0.5\n'],
+  ['print(0 ** 0, 0.0 ** 0)', '1 1.0\n'],
+  ['print((-2) ** 0.5)', { name: 'DomainError', phase: 'runtime' }],
+  ['print(0 ** -1)', { name: 'ZeroDivisionError', phase: 'runtime' }],
+  ['print(0.0001, 0.00001)', '0.0001 1.0e-5\n'],
+  ['print(-0.0, -0.0 == 0.0)', '-0.0 true\n'],
+  ['make a type string set (ask())\nprint(a)', '007\n', ['007']],
+  ['print(string(ask()))', '7\n', ['007']],
+  ['make a type bool set ask()', { name: 'InputError', phase: 'runtime' }, ['01']],
+  ['print(ask() == "")', 'true\n', ['']],
+  ['print(ask())', { name: 'InputError', phase: 'runtime' }],
+  ['print("A", ask("B"), 1 / 0)', { name: 'ZeroDivisionError', phase: 'runtime', line: 1, column: 24 }, ['1'], 'B'],
+  ['print(f"{{{1 + 2}}}")', '{3}\n'],
+  ['print(f"{"}"}")', '}\n'],
+  ['rep ask() { print(1) }', { name: 'TypeError', phase: 'runtime' }, ['true', '2'], '1\n'],
+  ['rep ask() { print(1) }', '1\n1\n', ['2']],
+  ['rule memorylimit 6 B\nprint("감" * 1)', '감\n'],
+  ['rule memorylimit 5 B\nprint("감" * 1)', { name: 'MemoryLimitError', phase: 'runtime' }],
+  ['rule memorylimit 3 B\nmake a set "감"\nmake b set a\nprint(b)', '감\n'],
+  ['rule memorylimit 3 B\nmake a set "감"\nmake b set "감"', { name: 'MemoryLimitError', phase: 'runtime' }],
+  ['rule memorylimit 1KiB\nprint(1)', { name: 'RuleError', phase: 'compile' }],
+  ['rule overflow error\nrule overflow promote', { name: 'RuleError', phase: 'compile' }],
+  ['make a type bool\nset a 1\nset a 0\nprint(typeof(a))', 'int\n'],
+  ['make a set true\nrep a { set a 1 }', { name: 'TypeError', phase: 'runtime' }],
+  ['rep 2 { rep { break }\nprint(2) }', '2\n2\n'],
+  ['print(ask("A"))\nif (0) {}', { name: 'TypeError', phase: 'compile', line: 2, column: 5 }],
 ]
 
-for (const [index, [source, expected, inputs]] of conformance.entries()) {
-  test('v0.2 부록 B · ' + String(index + 1).padStart(2, '0'), async () => {
-    const result = outputOf(source, inputs)
-    if (typeof expected === 'string') assert.equal(await result, expected)
+for (const [index, [source, expected, inputs = [], partial = '']] of conformance.entries()) {
+  test('v0.2 R4 부록 B · ' + String(index + 1).padStart(3, '0'), async () => {
+    let output = ''
+    let requests = 0
+    const result = run(source, {
+      read: () => inputs[requests++],
+      write: text => { output += text },
+    })
+    if (typeof expected === 'string') await result
     else await assert.rejects(result, expected)
+    assert.equal(output, typeof expected === 'string' ? expected : partial)
+    // Case 85 requests a line at EOF. Case 100 must fail before asking.
+    assert.equal(requests, index === 84 ? 1 : inputs.length)
   })
 }
 
@@ -145,7 +206,7 @@ test('bool 대입과 명시적 변환, 입력의 판별 순서', async () => {
     ['1', 'true']), 'true string\n')
   await assert.rejects(outputOf('make a type bool set ask()', ['01']), { name: 'InputError' })
   await assert.rejects(outputOf('make a type bool set ask()', ['True']), { name: 'InputError' })
-  await assert.rejects(outputOf('make a type bool set 2'), { name: 'TypeError', phase: 'compile' })
+  await assert.rejects(outputOf('make a type bool set 2'), { name: 'TypeError', phase: 'runtime' })
   await assert.rejects(outputOf('make a type bool set 1.0'), { name: 'TypeError', phase: 'compile' })
   for (const raw of ['2', '1.0', '" true"', '"True"', '""']) {
     await assert.rejects(outputOf('print(bool(' + raw + '))'), { name: 'ConversionError' })
@@ -237,7 +298,7 @@ test('블록 경계, 삽입식, 예약어 및 줄 단위 문법 검사', async (
     'if true then {}', 'if true {} else {} else {}', 'if true { print(1) print(2) }',
     'if true {} print(2)', 'if true {', '}', 'repeat times {}', 'print(\ntrue)',
     'print(f"{a")', 'print(f"}")', 'print(f"{1:2}")', 'print(f"{f"x"}")', 'print(f"abc)',
-    'print(f "{}")', 'print(bool())', 'make a set 1 type bool type bool', 'repeat 2times {}',
+    'print(f "{}")', 'print(bool())', 'make a set 1 type bool type bool', 'rep (2 times) times {}',
   ]) await assert.rejects(outputOf(source), { name: 'SyntaxError', phase: 'compile' }, source)
   await assert.rejects(outputOf('if false {rule overflow error}'), { name: 'RuleError' })
   assert.equal(await outputOf('make f set 2\r\nif f == 2 {\r\nprint(f)\r\n}'), '2\n')
@@ -340,7 +401,7 @@ test('입력 줄의 빈칸과 빈 응답, CRLF를 유지하고 새 실행마다 
   assert.deepEqual(inputLines('  7 \r\n\r\n'), ['  7 ', ''])
   for (let run = 0; run < 2; run++) {
     const replies = await session('make code type string set ask()\nprint(code)', '007\n')
-    assert.equal(replies.at(-1).text, '007\n007\n')
+    assert.equal(replies.at(-1).text, '007\n')
     assert.equal(replies.at(-1).variables[0].text, '"007"')
   }
 })
@@ -351,7 +412,7 @@ test('미리 적은 입력이 부족할 때만 콘솔에 요청하며 값과 출
   const messages = await session(code, '2', () => { calls++; return '5' })
   assert.equal(calls, 1)
   assert.deepEqual(messages.map(m => [m.type, m.text, m.variables.map(v => v.text)]), [
-    ['input', 'A 2\nB ', ['2']], ['done', '5\n7\n', ['2', '5']],
+    ['input', 'A B ', ['2']], ['done', '7\n', ['2', '5']],
   ])
 })
 
@@ -481,4 +542,74 @@ test('모두 바꾸기는 입력한 텍스트를 그대로 쓰며 인접한 항�
   assert.deepEqual(planEdit('xx', ranges, ''), {
     start: 0, end: 2, text: '', cursors: [{ start: 0, end: 0 }],
   })
+})
+
+test('R4 · 검사 단계와 토큰 위치가 여러 오류의 우선순위를 결정한다', async () => {
+  for (const [source, name, line, column] of [
+    ['if 1 {}\nprint(missing)', 'NameError', 2, 7],
+    ['print(1 + )\nrule overflow error', 'RuleError', 2, 1],
+    ['print(1 + )\nif true {rule overflow error}', 'RuleError', 2, 10],
+    ['print(1 + )\nprint("미완성)', 'SyntaxError', 2, 7],
+    ['rule overflow invalid\nprint(@)', 'SyntaxError', 2, 7],
+    ['rule overflow error\nrule overflow wrap', 'RuleError', 2, 1],
+    ['rule memorylimit 1B', 'RuleError', 1, 19],
+    ['make rule set 1', 'SyntaxError', 1, 6],
+    ['if ((1 + 2)) {}', 'TypeError', 1, 6],
+    ['make x type int set (("1"))', 'TypeError', 1, 23],
+    ['rep ((false) times) {}', 'TypeError', 1, 7],
+    ['print(1)\n#금지\r', 'SyntaxError', 2, 4],
+  ]) await assert.rejects(outputOf(source), { name, phase: 'compile', line, column }, source)
+})
+
+test('R4 · 형 집합 검사에서 상수 조건, 값과 제어 이동으로 경로를 지우지 않는다', async () => {
+  const opts = { name: 'TypeError', phase: 'runtime' }
+  await assert.rejects(outputOf('make x set 1\nif true { set x "s" }\nprint(x + 1)'), opts)
+  await assert.rejects(outputOf('make x set 1\nrep 1 {set x "s"}\nprint(x + 1)'), opts)
+  await assert.rejects(outputOf('make x type int\nif false {set x "s"}'), { phase: 'compile' })
+  await assert.rejects(outputOf('make x type int\nif true {set x 1}\nprint(x + "s")'), opts)
+  await assert.rejects(outputOf('make x type bool set (2)'), { ...opts, column: 23 })
+  await assert.rejects(outputOf('make x type int set 2 ** -1'), opts)
+  assert.equal(await outputOf('if false {make a type bool set 2}\nrep 2times { print(3) }'), '3\n3\n')
+})
+
+test('R4 · 실수의 정확한 몫과 나머지, 음의 0과 지수 표기', async () => {
+  assert.equal(await outputOf('print(1.0 // 0.1, 1.0 % 0.1, -0.0 // 3, 2 % -1.0)'),
+    '9.0 0.09999999999999995 -0.0 -0.0\n')
+  assert.equal(await outputOf('print(10.0 ** 16, 2.0 ** -1074, 2.0 ** -1075, (-0.0) ** 3)'),
+    '1.0e+16 5.0e-324 0.0 -0.0\n')
+  assert.equal(await outputOf('print(2 ** 0.5, 9 ** 1.5, (-2) ** 3.0, 10 ** -4)'),
+    '1.4142135623730951 27.0 -8.0 0.0001\n')
+  await assert.rejects(outputOf('print(float("' + '9'.repeat(320) + '"))'), { name: 'OverflowError' })
+})
+
+test('R4 · 안내 문구를 놓은 뒤 읽고 보간식의 임시 문자열은 복사 후 놓는다', async () => {
+  assert.equal(await outputOf('rule memorylimit 3 B\nprint(ask("값"))', ['감']), '값감\n')
+  await assert.rejects(outputOf('rule memorylimit 5 B\nprint(f"{"감"}")'), { name: 'MemoryLimitError' })
+  assert.equal(await outputOf('rule memorylimit 6 B\nprint(f"{"감"}")'), '감\n')
+  assert.equal(await outputOf('make x type string\nset x ((ask()))\nprint(x)', ['007']), '007\n')
+  await assert.rejects(outputOf('make x type int set (ask())', ['1.5']), { name: 'InputError' })
+})
+
+test('R4 · settype은 이름을 받고 변환 실패 시 값을 보존한다', async () => {
+  let state
+  await assert.rejects(outputOf('make x set "abc"\nsettype(x, int)', [], {
+    onVariables: vars => { state = vars[0] },
+  }), { name: 'ConversionError', line: 2, column: 1 })
+  assert.equal(state.data, 'abc')
+  await assert.rejects(outputOf('make x set 1\nsettype((x), string)'), { name: 'SyntaxError' })
+  assert.equal(await outputOf('make setclass set 2\nprint(setclass)'), '2\n')
+})
+
+
+test('R4 · UTF-8 오류와 BOM, Unicode 16.0 식별자를 검사한다', async () => {
+  const prefix = Buffer.from('\uFEFFprint(1)\r\n#🍟')
+  assert.throws(() => decodeSource(Buffer.concat([prefix, Buffer.from([0xc2])])), {
+    name: 'SyntaxError', phase: 'compile', line: 2, column: 3,
+  })
+  assert.equal(await outputOf(decodeSource(Buffer.from('\uFEFFprint(1)'))), '1\n')
+  await assert.rejects(outputOf('\uFEFF\uFEFFprint(1)'), { name: 'SyntaxError', column: 1 })
+  assert.equal(await outputOf('make \u{1C89} set 9\nprint(\u{1C89})'), '9\n')
+  for (const code of ['make a\u0301', 'make \u{10940}']) {
+    await assert.rejects(outputOf(code), { name: 'SyntaxError' })
+  }
 })

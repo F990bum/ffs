@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
-import { createInterface } from 'node:readline'
-import { compile, FFSError, run } from './interpreter.mjs'
+import { decodeSource } from './parser.mjs?v=0.2.5'
+import { compile, FFSError, run, utf8Size } from './interpreter.mjs?v=0.2.5'
 
 async function write(text) {
   if (!process.stdout.write(text)) await once(process.stdout, 'drain')
@@ -22,42 +22,57 @@ async function main(args) {
   }
 
   const [filename] = args
-  let code
+  let bytes
   try {
-    code = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(filename))
+    bytes = await readFile(filename)
   } catch (error) {
-    console.error(filename + ' · ' + (error.code === 'ERR_ENCODING_INVALID_ENCODED_DATA'
-      ? 'UTF-8 파일이 필요합니다.' : '파일을 열 수 없습니다. ' + error.message))
+    console.error(filename + ' · 파일을 열 수 없습니다. ' + error.message)
     return 2
   }
 
+  let code
   let reader
-  let lines
+  let pending = ''
   try {
+    code = decodeSource(bytes)
     if (checkOnly) {
       compile(code)
       return 0
     }
     await run(code, {
       write,
-      async read(prompt) {
-        if (prompt) await write(prompt)
-        if (!reader) {
-          reader = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false })
-          lines = reader[Symbol.asyncIterator]()
+      async read(prompt, remaining, check) {
+        reader ??= process.stdin.setEncoding('utf8')[Symbol.asyncIterator]()
+        const pieces = []
+        let size = 0
+        while (true) {
+          const end = pending.indexOf('\n')
+          if (end >= 0) {
+            const part = pending.slice(0, end).replace(/\r$/, '')
+            check(size + utf8Size(part, remaining - size))
+            pending = pending.slice(end + 1)
+            return pieces.join('') + part
+          }
+          const part = pending.endsWith('\r') ? pending.slice(0, -1) : pending
+          if (part) {
+            size += utf8Size(part, remaining - size)
+            check(size)
+            pieces.push(part)
+            pending = pending.slice(part.length)
+          }
+          const chunk = await reader.next()
+          if (chunk.done) return size || pending ? pieces.join('') + pending : null
+          pending += chunk.value
         }
-        const { value, done } = await lines.next()
-        return done ? null : value
       },
     })
     return 0
   } catch (error) {
     if (!(error instanceof FFSError)) throw error
     console.error(filename + ':' + error.line + ':' + error.column + ' · ' + error.name + ' · ' + error.message)
-    console.error(code.split(/\r?\n/)[error.line - 1] ?? '')
+    if (code) console.error(code.split(/\r?\n/)[error.line - 1] ?? '')
     return 1
   } finally {
-    reader?.close()
     if (reader) process.stdin.pause()
   }
 }

@@ -1,3 +1,4 @@
+import { decodeSource, FFSError } from './parser.mjs'
 import { source, replaceCode } from './code-view.mjs'
 
 const examples = {
@@ -41,7 +42,7 @@ const examples = {
   format: [
     'make price set 1500',
     'make count set 1',
-    'repeat 3 times {',
+    'rep (3 times) {',
     '    print(f"감자튀김 {count}개 = {price * count}원")',
     '    set count count + 1',
     '}',
@@ -49,11 +50,11 @@ const examples = {
   ],
   types: [
     'make 감자_수량2 type int',
-    'print(typeof(감자_수량2))',
+    'print(typeof((감자_수량2)))',
     'set 감자_수량2 to 3',
     'print("감자" * 감자_수량2)',
     'set 감자_수량2 "007"',
-    'setclass(감자_수량2, int)',
+    'settype(감자_수량2, int)',
     'print(감자_수량2 + 1, typeof(감자_수량2))',
   ],
   overflow: [
@@ -206,9 +207,10 @@ export function setupPrograms(onChange) {
     const requested = ++revision
     let code
     try {
-      code = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
-    } catch {
-      notify('파일을 읽지 못했습니다. UTF-8 인코딩을 확인하세요.')
+      code = decodeSource(new Uint8Array(await file.arrayBuffer()))
+    } catch (error) {
+      notify(error instanceof FFSError ? error.line + '행 ' + error.column + '열 · SyntaxError · ' + error.message :
+        '파일을 읽지 못했습니다. UTF-8 인코딩을 확인하세요.')
       return
     }
     if (revision !== requested || source.readOnly) return

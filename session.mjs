@@ -1,5 +1,5 @@
-import { FFSError, run, utf8Size } from './interpreter.mjs?v=0.2.2'
-import { formatValue } from './numbers.mjs'
+import { FFSError, run, utf8Size } from './interpreter.mjs?v=0.2.5'
+import { formatValue } from './numbers.mjs?v=0.2.5'
 
 // Only bounded previews cross the worker boundary, even for multi-megabyte strings.
 export const consoleLimit = 100000
@@ -61,7 +61,6 @@ export async function runSession(code, stdin, { signal, send, read }) {
       },
       onFinish(items) { variables = items },
       async read(prompt, budget, check) {
-        write(prompt)
         let line
         if (index < answers.length) {
           line = answers[index++]
@@ -73,7 +72,6 @@ export async function runSession(code, stdin, { signal, send, read }) {
         }
         if (line !== null) {
           check(utf8Size(line, budget))
-          write(line + '\n')
         }
         return line
       },

@@ -1,5 +1,5 @@
-import { compile } from './interpreter.mjs?v=0.2.2'
-import { diagnostic, runSession } from './session.mjs'
+import { compile } from './interpreter.mjs?v=0.2.5'
+import { diagnostic, runSession } from './session.mjs?v=0.2.5'
 
 const controller = new AbortController()
 let answer

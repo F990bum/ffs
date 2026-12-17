@@ -1,16 +1,20 @@
 # French Fry Simulator
 
-FFS v0.2 인터프리터와 브라우저 플레이그라운드입니다. 한국어 명세 개정 02를 기준으로 구현했습니다.
+FFS v0.2 인터프리터와 브라우저 플레이그라운드입니다. 한국어 명세 개정 초안 04를 기준으로 구현했습니다.
 
-[플레이그라운드 열기](https://f990bum.github.io/ffs/) · [문법 명세서](https://docs.google.com/document/d/1ftjcQvVNLHMIR01PA1qXkkzbQiUCe3PL_zmQsIWIEvM/edit?usp=sharing) · [문법 요약과 예제](./specification.md)
+[플레이그라운드 열기](https://ffs.f990.uk/) · [문법 명세서](https://docs.google.com/document/d/1RTzsLp8aXUdnYsdu_kWI-kFSkA0VOIqbPzdyL185yuw/edit?usp=sharing) · [문법 요약과 예제](./specification.md)
 
 ```ffs
 make n set 0
-repeat 3 times {
+rep (3 times) {
     set n n + 1
     print(f"감자튀김 {n}개는 {1500 * n}원")
 }
 ```
+
+## 개정 초안 04로 옮기기
+
+이전 코드의 `setclass(a, int)` 호출은 `settype(a, int)`로 바꾸세요. `rep`와 `settype`은 예약어입니다. 기존 `repeat` 구문은 그대로 쓸 수 있습니다. 코드의 변수명을 바꾸려면 편집기에서 Ctrl+D를 사용하세요.
 
 ## 편집과 실행
 
@@ -58,7 +62,7 @@ repeat 3 times {
 
 **감자튀김 주문 계산기**에서 **예시 채우기**를 누른 다음 실행해 보세요. 수량 3과 받은 금액 10000이 차례로 입력됩니다. 콘솔에는 합계 4500원과 거스름돈 5500원이 표시됩니다. **변수** 표에서 `total`과 `change`의 값과 자료형을 확인하고 행 번호를 눌러 해당 선언으로 이동할 수 있습니다.
 
-**입력값**에 `ask()`의 답을 한 줄씩 적어 두면 매번 첫 줄부터 사용합니다. 미리 적은 답이 떨어지면 콘솔에서 나머지를 물어봅니다. **입력 종료**를 누르면 입력 스트림이 끝나므로 명세에 따라 `InputError`가 발생합니다.
+**입력값**에 `ask()`의 답을 한 줄씩 적어 두면 매번 첫 줄부터 사용합니다. 입력 안내는 바로 출력하며 사용자가 입력한 내용은 프로그램 출력에 덧붙이지 않습니다. 미리 적은 답이 떨어지면 콘솔에서 나머지를 물어봅니다. **입력 종료**를 누르면 입력 스트림이 끝나므로 명세에 따라 `InputError`가 발생합니다.
 
 입력을 기다릴 때는 현재 범위의 변수가 표시됩니다. 긴 반복문에서는 표가 주기적으로 갱신됩니다. 블록을 나가면 지역 변수가 사라지고, 정상 종료하면 전역 변수만 남습니다. 실행 오류가 나면 오류 직전까지 저장된 변수와 출력이 남습니다. **중지**를 누르면 실행이나 입력 대기를 끝내고 마지막으로 전달받은 상태를 표시합니다.
 
@@ -91,7 +95,7 @@ node ffs.mjs --check order.ffs
 python -c "from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer; SimpleHTTPRequestHandler.extensions_map['.mjs']='text/javascript'; ThreadingHTTPServer(('127.0.0.1',8000),SimpleHTTPRequestHandler).serve_forever()"
 ```
 
-Node.js에서 명세 부록 B의 48개 사례와 추가 회귀 테스트를 실행할 수 있습니다.
+Node.js에서 개정 초안 04 부록 B의 100개 사례와 추가 회귀 테스트를 실행할 수 있습니다.
 
 ```sh
 node --test test.mjs
@@ -111,8 +115,8 @@ await run('make n type int set ask()\nprint(n * 1500)', {
 
 `compile(source)`는 구문과 정적으로 판별 가능한 오류를 검사합니다. `run(source, io)`는 검사 후 프로그램을 실행합니다. `FFSError`에 오류 이름, 단계(`compile` 또는 `runtime`), 1부터 시작하는 줄과 열이 담깁니다.
 
-- `read(prompt, remaining, check)`는 한 줄을 반환하고 입력이 끝나면 `null`을 반환합니다. 스트리밍 입력은 `check(bytes)`로 남은 문자열 예산을 검사할 수 있습니다.
-- `write(text)`는 줄바꿈을 포함한 출력을 받습니다. 두 콜백은 비동기로 구현할 수 있습니다.
+- `read(prompt, remaining, check)`를 호출하기 전에 `write`로 안내 문구를 출력합니다. `read`에서 안내를 다시 출력하면 중복됩니다. 입력 한 줄을 반환하고 입력이 끝나면 `null`을 반환합니다. 스트리밍 입력은 `check(bytes)`로 남은 문자열 예산을 검사할 수 있습니다.
+- `write(text)`는 `print`의 줄바꿈을 포함한 출력과 `ask`의 줄바꿈 없는 안내 문구를 받습니다. 두 콜백은 비동기로 구현할 수 있습니다.
 - `onVariables(variables, reason)`은 입력 요청(`input`), 긴 반복 실행(`running`), 오류(`error`), 중지(`stopped`) 시점의 상태를 받습니다. 결과를 기다리지 않는 동기 콜백입니다.
 - `onFinish(variables)`는 정상 종료 시 전역 변수를 받습니다. 각 항목은 `{ name, type, data, line, depth }`입니다. `line`은 선언된 줄이고 `depth`는 전역에서 0으로 시작하는 블록 깊이입니다. 초기화되지 않은 값의 `data`는 `undefined`입니다.
 - `memoryLimit`은 실행 환경의 문자열 상한을 바이트로 지정합니다. 기본값은 64 MiB입니다.

@@ -1,12 +1,14 @@
+import { identifier } from './unicode16.mjs?v=0.2.5'
+
 export const types = ['int', 'float', 'bool', 'string']
-export const builtins = new Set(['print', 'ask', 'valueof', 'typeof', 'setclass'])
+export const builtins = new Set(['print', 'ask', 'valueof', 'typeof', 'settype'])
 const keywords = new Set([
   'rule', 'make', 'type', 'set', 'to', 'undefined', 'true', 'false',
-  'if', 'then', 'run', 'else', 'elif', 'repeat', 'times', 'break', 'continue', 'and', 'or',
+  'if', 'then', 'run', 'else', 'elif', 'repeat', 'rep', 'times', 'break', 'continue', 'and', 'or',
   ...builtins, ...types,
 ])
 
-const lexeme = /[ \t]+|[0-9]+(?:\.[0-9]+)?|[\p{L}_][\p{L}\p{Nd}_]*|\*\*|\/\/|>=|<=|==|!=|&&|\|\||[{}()<>+\-*/%,]/uy
+const lexeme = /[ \t]+|[0-9]+(?:\.[0-9]+)?|\*\*|\/\/|>=|<=|==|!=|&&|\|\||[{}()<>+\-*/%,]/uy
 const stringBody = /"(?:[^"\\]|\\.)*"/uy
 const formatText = /(?:[^{}"\\]|\\.|\{\{|\}\})+/uy
 
@@ -44,6 +46,8 @@ export function scanLine(source, line = 1) {
     } else if (mode === 'expression' && ch === '}') {
       emit('insert-close', ch)
       mode = 'format'
+    } else if (mode === 'expression' && ch === '#') {
+      emit('invalid', ch)
     } else if (ch === '#') {
       emit('comment', source.slice(cursor))
       mode = 'comment'
@@ -62,7 +66,8 @@ export function scanLine(source, line = 1) {
         mode = 'string'
       }
     } else {
-      const value = match(lexeme)
+      const name = match(identifier)
+      const value = name ?? match(lexeme)
       if (!value) {
         emit('invalid', String.fromCodePoint(source.codePointAt(cursor)))
         continue
@@ -70,7 +75,7 @@ export function scanLine(source, line = 1) {
       let kind = value
       if (/^[ \t]/.test(value)) kind = 'space'
       else if (/^[0-9]/.test(value)) kind = value.includes('.') ? 'decimal' : 'integer'
-      else if (/^[\p{L}_]/u.test(value) && !keywords.has(value)) kind = 'identifier'
+      else if (name && !keywords.has(value)) kind = 'identifier'
       emit(kind, value)
     }
   }

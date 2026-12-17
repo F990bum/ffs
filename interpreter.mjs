@@ -1,12 +1,12 @@
-import { FFSError, comparisons, logical, parse } from './parser.mjs'
+import { FFSError, comparisons, logical, parse } from './parser.mjs?v=0.2.5'
 import {
   calculate, checkedFloat, convertNumber, formatValue, inputNumber,
   integerLiteral, numericTypes, signedNumber, value,
-} from './numbers.mjs'
+} from './numbers.mjs?v=0.2.5'
 import {
   accepts, binaryTypeError, checkCondition, checkName, checkRepeat,
-  location, operationTypes, typeError, validate,
-} from './semantics.mjs'
+  expressionStart, location, operationTypes, typeError, unwrap, validate,
+} from './semantics.mjs?v=0.2.5'
 
 export { FFSError }
 const defaultMemory = 64 * 1048576
@@ -166,7 +166,7 @@ class Runtime {
       case 'literal-string': return this.memory.fromText(node.value, token)
       case 'format': return this.format(node)
       case 'identifier': return this.readVariable(node)
-      case 'group': return this.evaluate(node.expression)
+      case 'group': return this.evaluate(node.expression, askTarget)
       case 'unary': {
         if (node.operand.kind === 'integer') {
           return integerLiteral(token.kind + node.operand.value, this.policy, token)
@@ -219,9 +219,12 @@ class Runtime {
         const item = part.kind === 'format-text' ? undefined : await this.evaluate(part)
         const text = item ? formatValue(item) : part.value
         const bytes = item?.size ?? utf8Size(text, this.memory.remaining)
-        this.memory.release(item)
-        this.memory.check(bytes, location(part))
-        this.memory.used += bytes
+        try {
+          this.memory.check(bytes, location(part))
+          this.memory.used += bytes
+        } finally {
+          this.memory.release(item)
+        }
         size += bytes
         chunks.push(text)
       }
@@ -233,19 +236,23 @@ class Runtime {
 
   async call({ token, argument }, askTarget) {
     if (token.kind === 'valueof') return this.readVariable(argument)
-    if (token.kind === 'typeof' && argument.kind === 'identifier') {
-      const { item, pending } = checkName(this.bindings, argument, 'runtime')
+    if (token.kind === 'typeof' && unwrap(argument).kind === 'identifier') {
+      const { item, pending } = checkName(this.bindings, unwrap(argument), 'runtime')
       return this.memory.fromText(item?.type ?? pending ?? 'undefined', token)
     }
-    const input = argument && await this.evaluate(argument)
+    let input = argument && await this.evaluate(argument)
     try {
       switch (token.kind) {
         case 'typeof': return this.memory.fromText(input.type, token)
         case 'ask': {
           if (input && input.type !== 'string') typeError(token, 'runtime', 'ask 안내에는 문자열이 필요합니다.')
+          const prompt = input?.data ?? ''
+          if (prompt) await this.io.write?.(prompt)
+          this.memory.release(input)
+          input = undefined
           const checkInput = size => this.memory.check(size, token)
           this.report('input')
-          const line = await this.io.read?.(input?.data ?? '', this.memory.remaining, checkInput)
+          const line = await this.io.read?.(prompt, this.memory.remaining, checkInput)
           this.io.signal?.throwIfAborted()
           if (line == null) throw new FFSError('InputError', '입력 스트림이 끝났습니다.', token)
           const raw = line.replace(/\r?\n$/, '')
@@ -279,7 +286,7 @@ class Runtime {
       conditional = first.type === 'bool'
       if (conditional && !first.data) return
       if (!conditional) {
-        if (first.data < 0) throw new FFSError('DomainError', '반복 횟수는 음수일 수 없습니다.', location(expression))
+        if (first.data < 0) throw new FFSError('DomainError', '반복 횟수는 음수일 수 없습니다.', expressionStart(expression))
         remaining = first.data
       }
     }
@@ -358,7 +365,7 @@ class Runtime {
       return
     }
 
-    if (kind === 'setclass') {
+    if (kind === 'settype') {
       const old = this.readVariable(name)
       try {
         const item = this.convert(old, target, token)
@@ -375,7 +382,7 @@ class Runtime {
     let item = evaluated
     if (goal && !accepts(goal, evaluated.type, evaluated.data)) {
       this.memory.release(evaluated)
-      typeError(token, 'runtime', goal + ' 형에 ' + evaluated.type + ' 값을 대입할 수 없습니다.')
+      typeError(expressionStart(expression), 'runtime', goal + ' 형에 ' + evaluated.type + ' 값을 대입할 수 없습니다.')
     }
     if (goal === 'float' && evaluated.type === 'int') item = value('float', evaluated.data)
     if (goal === 'bool' && evaluated.type === 'int') item = value('bool', evaluated.data === 1)

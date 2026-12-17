@@ -2,7 +2,7 @@ import { builtins, scanLine, types } from './lexer.mjs'
 
 const ruleWords = new Set(['memorylimit', 'overflow', 'promote', 'error', 'wrap', 'B', 'KiB', 'MiB'])
 const strings = new Set(['literal-string', 'unclosed-string', 'format-start', 'format-text', 'format-end'])
-const control = new Set(['if', 'then', 'run', 'elif', 'else', 'repeat', 'times', 'break', 'continue'])
+const control = new Set(['if', 'then', 'run', 'elif', 'else', 'repeat', 'rep', 'times', 'break', 'continue'])
 const operators = new Set(['+', '-', '*', '/', '**', '//', '%', '==', '!=', '<', '>', '<=', '>=', '&&', '||', 'and', 'or'])
 
 function color(part, inRule, call) {
