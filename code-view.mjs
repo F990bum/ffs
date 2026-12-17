@@ -1,3 +1,4 @@
+import { setupCompletion } from './completion.mjs?v=0.2.6'
 import { checkCode, cancelCheck } from './worker-client.mjs'
 import { enableEditorShortcuts } from './editor.mjs'
 import { setupEditTools } from './edit-tools.mjs'
@@ -174,7 +175,7 @@ function reveal(line, range) {
 
 export function lockSource(locked) {
   source.readOnly = locked
-  if (locked) multi.clear()
+  if (locked) { multi.clear(); closeCompletion() }
   tools.refresh()
   paintRow()
 }
@@ -202,6 +203,7 @@ function checkSource() {
 }
 
 export function replaceCode(code) {
+  closeCompletion()
   multi.reset()
   tools.close(false)
   resetDiagnostic()
@@ -378,3 +380,5 @@ document.addEventListener('selectionchange', () => {
   if (document.activeElement === source) cursorPosition()
 })
 new ResizeObserver(syncSize).observe(source)
+
+const closeCompletion = setupCompletion(source, rangeFor, () => selections.length > 0)

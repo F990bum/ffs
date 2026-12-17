@@ -7,6 +7,7 @@ import { decodeSource } from './parser.mjs?v=0.2.5'
 import { inputLines, runSession } from './session.mjs'
 import { highlight } from './highlight.mjs'
 import { wordAt, findMatches, selectNext, planEdit } from './search.mjs'
+import { suggestions } from './completion.mjs'
 
 function outputOf(source, inputs = [], options = {}) {
   let output = ''
@@ -612,4 +613,34 @@ test('R4 · UTF-8 오류와 BOM, Unicode 16.0 식별자를 검사한다', async 
   for (const code of ['make a\u0301', 'make \u{10940}']) {
     await assert.rejects(outputOf(code), { name: 'SyntaxError' })
   }
+})
+
+
+test('completion uses FFS syntax and preserves existing delimiters', () => {
+  const names = (code, manual = false) => suggestions(code, code.length, manual).map(item => item.name)
+  assert.deepEqual(names('pri'), ['print'])
+  assert.equal(suggestions('pri', 3)[0].insert, 'print()')
+  assert.equal(suggestions('pri', 3)[0].cursor, 6)
+  assert.equal(suggestions('pri()', 3)[0].insert, 'print')
+  assert.equal(suggestions('prnt()', 2, true)[0].end, 4)
+  assert.deepEqual(names('make x type ', true), ['int', 'float', 'bool', 'string'])
+  assert.deepEqual(names('settype(x, st'), ['string'])
+  assert.deepEqual(names('make x set as'), ['ask'])
+  assert.deepEqual(names('rule overflow w'), ['wrap'])
+  assert.deepEqual(names('repeat 3 ti'), ['times'])
+  assert.deepEqual(names('# pri'), [])
+  assert.deepEqual(names('print("as'), [])
+  assert.deepEqual(names('print(f"as'), [])
+  assert.deepEqual(names('make pri'), [])
+  assert.deepEqual(names('make x set true'), [])
+})
+
+test('completion follows variable and loop scope including format expressions', () => {
+  const code = 'make 합계 set 1\nrepeat 2 times {\n make 합산 set 3\n'
+  const names = tail => suggestions(code + tail, code.length + tail.length).map(item => item.name)
+  assert.deepEqual(names('print(f"{합'), ['합산', '합계'])
+  assert.deepEqual(names('}\nset 합'), ['합계'])
+  assert.deepEqual(names('br'), ['break'])
+  assert.deepEqual(names('}\nbr'), [])
+  assert.deepEqual(names('make 가격 set 가'), [])
 })

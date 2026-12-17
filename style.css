@@ -543,3 +543,31 @@ dialog p { color: #c4c4d6; font-size: 13px; line-height: 1.7; }
   #source { background: Canvas; color: CanvasText; caret-color: auto; }
   #source::selection { color: HighlightText; background: Highlight; }
 }
+
+#suggestions {
+  position: absolute;
+  z-index: 5;
+  width: min(290px, 100%);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #232330;
+  color: #efeff9;
+  border: 1px solid #49495e;
+  border-radius: 7px;
+  box-shadow: 0 5px 16px #0006;
+  font: clamp(13px, var(--font-size), 20px)/1.45 var(--mono);
+  scrollbar-width: thin;
+}
+#suggestions [role=option] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+#suggestions span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#suggestions small { flex: none; font: 12px system-ui; color: #bdbdd0; }
+#suggestions [role=option]:hover { background: #343445; }
+#suggestions [aria-selected=true] { background: #41415b; box-shadow: inset 3px 0 var(--accent); }
+#suggestions [aria-selected=true] small { color: var(--accent); }

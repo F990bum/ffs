@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="description" content="FFS 코드를 작성하고 실행하며 변수와 출력을 확인하세요.">
   <title>FFS v0.2 R4 · French Fry Simulator</title>
-  <link rel="stylesheet" href="./style.css?v=0.2.4">
+  <link rel="stylesheet" href="./style.css?v=0.2.6">
   <script type="importmap">
     {
       "imports": {
@@ -14,7 +14,7 @@
         "./worker-client.mjs": "./worker-client.mjs?v=0.2.5",
         "./session.mjs": "./session.mjs?v=0.2.5",
         "./programs.mjs": "./programs.mjs?v=0.2.5",
-        "./code-view.mjs": "./code-view.mjs?v=0.2.5",
+        "./code-view.mjs": "./code-view.mjs?v=0.2.6",
         "./interpreter.mjs": "./interpreter.mjs?v=0.2.5",
         "./semantics.mjs": "./semantics.mjs?v=0.2.5",
         "./editor.mjs": "./editor.mjs?v=0.2.5",
@@ -118,7 +118,8 @@
           <div id="gutter" aria-hidden="true" title="클릭으로 줄 선택 · Shift+클릭으로 범위 선택"></div>
           <pre id="source-highlight" aria-hidden="true" dir="ltr"></pre>
           <div id="extra-cursors" aria-hidden="true"></div>
-          <textarea id="source" aria-label="코드" spellcheck="false" dir="ltr" wrap="off" autocapitalize="off" autocomplete="off"></textarea>
+          <div id="suggestions" role="listbox" aria-label="자동 완성" hidden></div>
+          <textarea id="source" aria-autocomplete="list" aria-controls="suggestions" aria-keyshortcuts="Control+Space" aria-label="코드" spellcheck="false" dir="ltr" wrap="off" autocapitalize="off" autocomplete="off"></textarea>
         </div>
         <button type="button" id="diagnostic" hidden title="오류 위치로 이동"></button>
         <section id="edit-tools" aria-label="검색과 줄 이동" hidden>
