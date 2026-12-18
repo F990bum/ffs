@@ -4,12 +4,12 @@ import { source, replaceCode } from './code-view.mjs'
 const examples = {
   order: [
     '# 감자튀김 주문 계산기',
-    'make price set 1500',
+    'price is 1500',
     'make count type int set ask("주문 수량: ")',
     'make money type int set ask("받은 금액: ")',
     '',
-    'make total set price * count',
-    'make change set money - total',
+    'total is price * count',
+    'change is money - total',
     '',
     'print("-" * 20)',
     'print(f"합계: {total}원")',
@@ -21,9 +21,9 @@ const examples = {
     'print("최대 구매 수량:", money // price)',
   ],
   loop: [
-    'make n set 0',
+    'n is 0',
     'repeat n < 10 {',
-    '    set n to n + 1',
+    '    n is n + 1',
     '    if n % 2 == 0 { continue }',
     '    if n > 5 { break }',
     '    print(f"홀수: {n}")',
@@ -40,7 +40,7 @@ const examples = {
     '}',
   ],
   format: [
-    'make price set 1500',
+    'price is 1500',
     'make count set 1',
     'rep (3 times) {',
     '    print(f"감자튀김 {count}개 = {price * count}원")',

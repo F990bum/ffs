@@ -1,18 +1,20 @@
 # French Fry Simulator
 
-FFS v0.2 인터프리터와 브라우저 플레이그라운드입니다. 한국어 명세 개정 초안 04를 기준으로 구현했습니다.
+FFS v0.2 인터프리터와 브라우저 플레이그라운드입니다. 한국어 명세 개정 초안 05를 기준으로 구현했습니다.
 
 [플레이그라운드 열기](https://ffs.f990.uk/) · [문법 명세서](https://docs.google.com/document/d/1RTzsLp8aXUdnYsdu_kWI-kFSkA0VOIqbPzdyL185yuw/edit?usp=sharing) · [문법 요약과 예제](./specification.md)
 
 ```ffs
-make n set 0
+n is 0
 rep (3 times) {
-    set n n + 1
+    n is n + 1
     print(f"감자튀김 {n}개는 {1500 * n}원")
 }
 ```
 
-## 개정 초안 04로 옮기기
+## 개정 초안 05로 옮기기
+
+이제 `a is 10`과 `set a to 10`은 보이는 변수가 있으면 갱신하고 없으면 현재 블록에 새로 만듭니다. `make`는 선언 전용입니다. `is`가 예약어가 되었으므로 기존 변수명으로 썼다면 바꿔 주세요.
 
 이전 코드의 `setclass(a, int)` 호출은 `settype(a, int)`로 바꾸세요. `rep`와 `settype`은 예약어입니다. 기존 `repeat` 구문은 그대로 쓸 수 있습니다. 코드의 변수명을 바꾸려면 편집기에서 Ctrl+D를 사용하세요.
 
@@ -99,7 +101,7 @@ node ffs.mjs --check order.ffs
 python -c "from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer; SimpleHTTPRequestHandler.extensions_map['.mjs']='text/javascript'; ThreadingHTTPServer(('127.0.0.1',8000),SimpleHTTPRequestHandler).serve_forever()"
 ```
 
-Node.js에서 개정 초안 04 부록 B의 100개 사례와 추가 회귀 테스트를 실행할 수 있습니다.
+Node.js에서 개정 초안 05 부록 B의 100개 사례와 추가 회귀 테스트를 실행할 수 있습니다.
 
 ```sh
 node --test test.mjs

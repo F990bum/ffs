@@ -4,7 +4,7 @@ let idle
 let checking
 
 function createWorker() {
-  return new Worker(new URL('./worker.mjs?v=0.2.5', import.meta.url), { type: 'module' })
+  return new Worker(new URL('./worker.mjs?v=0.2.7', import.meta.url), { type: 'module' })
 }
 
 export function cancelCheck() {

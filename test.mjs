@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { run } from './interpreter.mjs'
-import { decodeSource } from './parser.mjs?v=0.2.5'
+import { decodeSource } from './parser.mjs?v=0.2.7'
 import { inputLines, runSession } from './session.mjs'
 import { highlight } from './highlight.mjs'
 import { wordAt, findMatches, selectNext, planEdit } from './search.mjs'
@@ -23,11 +23,11 @@ const conformance = [
   ['make a\nprint(typeof(a))', 'undefined\n'],
   ['make a\nprint(a)', { name: 'UndefinedValueError', phase: 'runtime' }],
   ['make a set 10\nset a type float to a\nprint(a)', '10.0\n'],
-  ['make a\nset a 3 type float\nprint(a)', '3.0\n'],
+  ['set a 3 type float\nprint(a)', '3.0\n'],
   ['make a set "10" type int', { name: 'TypeError', phase: 'compile' }],
   ['make a\nset a', { name: 'SyntaxError', phase: 'compile' }],
   ['make a set "12"\nsettype(a, int)\nprint(a + 1)', '13\n'],
-  ['make a set 10\nset a to "x"\nprint(valueof(a))', 'x\n'],
+  ['a is 10\na is "x"\nprint(valueof(a))', 'x\n'],
   ['print(-7 // 3, -7 % 3)', '-3 2\n'],
   ['print(2 ** 3 ** 2)', '512\n'],
   ['print("a" * 3, 2 * "b")', 'aaa bb\n'],
@@ -80,10 +80,10 @@ const conformance = [
   ['rep (true times) {}', { name: 'TypeError', phase: 'compile' }],
   ['rep (5 times) times {}', { name: 'SyntaxError', phase: 'compile' }],
   ['make rep set 1', { name: 'SyntaxError', phase: 'compile' }],
-  ['make ifready set 1\nprint(ifready)', '1\n'],
+  ['set ifready to 1\nprint(ifready)', '1\n'],
   ['make 감자_수2 set 3\nprint(감자_수2)', '3\n'],
-  ['make x set 1\nif false { make x }', { name: 'RedeclarationError', phase: 'compile' }],
-  ['make x set x', { name: 'NameError', phase: 'compile' }],
+  ['x is 1\nif false { make x }', { name: 'RedeclarationError', phase: 'compile' }],
+  ['x is x', { name: 'NameError', phase: 'compile' }],
   ['if true { make a } else { make a }', ''],
   ['print(false && 1)', { name: 'TypeError', phase: 'compile' }],
   ['print(false && ask())', 'false\n'],
@@ -123,7 +123,7 @@ const conformance = [
 ]
 
 for (const [index, [source, expected, inputs = [], partial = '']] of conformance.entries()) {
-  test('v0.2 R4 부록 B · ' + String(index + 1).padStart(3, '0'), async () => {
+  test('v0.2 R5 부록 B · ' + String(index + 1).padStart(3, '0'), async () => {
     let output = ''
     let requests = 0
     const result = run(source, {
@@ -643,4 +643,37 @@ test('completion follows variable and loop scope including format expressions', 
   assert.deepEqual(names('br'), ['break'])
   assert.deepEqual(names('}\nbr'), [])
   assert.deepEqual(names('make 가격 set 가'), [])
+})
+
+test('R5 · is와 set은 처음에만 현재 범위에 변수를 만든다', async () => {
+  for (const form of ['a is 10', 'set a 10', 'set a to 10', 'set a type float 10',
+    'set a type float to 10', 'set a 10 type float', 'set a to 10 type float']) {
+    assert.equal(await outputOf(form + '\nprint(a)'), form.includes('float') ? '10.0\n' : '10\n')
+    await assert.rejects(outputOf(form + '\nmake a'), { name: 'RedeclarationError', phase: 'compile' })
+  }
+  let vars
+  assert.equal(await outputOf('합계 is 0\nrepeat 3 times {\n set 값 to 2\n 합계 is 합계 + 값\n}\nprint(합계)',
+    [], { onFinish: rows => { vars = rows } }), '6\n')
+  assert.deepEqual(vars.map(v => [v.name, v.line, v.data]), [['합계', 1, 6]])
+  assert.equal(await outputOf('if true { a is 1 } else { set a 2 }\na is 3\nprint(a)'), '3\n')
+  for (const code of ['set a to a + 1', 'a is a + 1', 'make a set a', 'if true { a is 1 }\nprint(a)', 'settype(a, int)']) {
+    await assert.rejects(outputOf(code), { name: 'NameError', phase: 'compile' })
+  }
+})
+
+test('R5 · is의 절 경계, 예약어와 첫 대입 형', async () => {
+  for (const code of ['a is', 'a is to 1', 'a is 1 type int', 'make is', 'set is 3', 'if a is 1 {}', 'print(a is 1)', 'set a type int', 'make a set to 10']) {
+    await assert.rejects(outputOf(code), { name: 'SyntaxError', phase: 'compile' })
+  }
+  assert.equal(await outputOf('make a type string\na is ask()\nprint(a, ask())\na is 1\nprint(typeof(a))', ['007','2']), '007 2\nint\n')
+  assert.equal(await outputOf('island is "is"\nprint(island == "is")'), 'true\n')
+})
+
+test('R5 · 편집기에서 is와 암시적 선언을 인식한다', () => {
+  const names = code => suggestions(code, code.length).map(x => x.name)
+  assert.deepEqual(names('가격 i'), ['is'])
+  assert.deepEqual(names('가격 is 3\nset 수량 2\nprint(가'), ['가격'])
+  assert.deepEqual(names('set 수량 to 2\n수'), ['수량'])
+  assert.deepEqual(names('if true { a is 1 }\nprint(a').filter(x => x === 'a'), [])
+  assert.deepEqual([...highlight('가격 is 1')].map(t => t.kind), ['variable', undefined, 'keyword', undefined, 'number'])
 })

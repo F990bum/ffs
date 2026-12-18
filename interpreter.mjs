@@ -1,12 +1,12 @@
-import { FFSError, comparisons, logical, parse } from './parser.mjs?v=0.2.5'
+import { FFSError, comparisons, logical, parse } from './parser.mjs?v=0.2.7'
 import {
   calculate, checkedFloat, convertNumber, formatValue, inputNumber,
   integerLiteral, numericTypes, signedNumber, value,
-} from './numbers.mjs?v=0.2.5'
+} from './numbers.mjs?v=0.2.7'
 import {
   accepts, binaryTypeError, checkCondition, checkName, checkRepeat,
   expressionStart, location, operationTypes, typeError, unwrap, validate,
-} from './semantics.mjs?v=0.2.5'
+} from './semantics.mjs?v=0.2.7'
 
 export { FFSError }
 const defaultMemory = 64 * 1048576
@@ -316,7 +316,7 @@ class Runtime {
       for (const statement of statements) {
         this.io.signal?.throwIfAborted()
         const control = await this.execute(statement)
-        if (statement.kind === 'make') locals.push(statement.name)
+        if (statement.declares) locals.push(statement.name)
         if (control) return control
       }
       this.io.signal?.throwIfAborted()

@@ -6,9 +6,11 @@ function context(text) {
   const scopes = [new Set()]
   let loop = false
   let rules = true
+  let firstKind
   let statement
   const lines = text.split('\n')
   for (const [i, line] of lines.entries()) {
+    firstKind = undefined
     statement = []
     const { tokens } = scanLine(line)
     for (const { kind, value } of tokens) {
@@ -16,21 +18,28 @@ function context(text) {
       if (kind === '{') {
         scopes.push(new Set())
         if (!loop && ['rep', 'repeat'].includes(statement[0])) loop = scopes.length
+        firstKind = undefined
         statement = []
       } else if (kind === '}') {
         if (loop === scopes.length) loop = false
         if (scopes.length > 1) scopes.pop()
+        firstKind = '}'
         statement = ['}']
       } else {
-        if (i < lines.length - 1 && statement.length === 1 && statement[0] === 'make' && kind === 'identifier') {
-          scopes.at(-1).add(value)
+        if (!statement.length) {
+          firstKind = kind
+          if (kind !== 'rule') rules = false
         }
-        if (!statement.length && kind !== 'rule') rules = false
+        if (i < lines.length - 1 && statement.length === 1) {
+          const explicit = ['make', 'set'].includes(firstKind) && kind === 'identifier'
+          const implicit = firstKind === 'identifier' && kind === 'is'
+          if (explicit || implicit) scopes.at(-1).add(explicit ? value : statement[0])
+        }
         statement.push(value)
       }
     }
   }
-  return { scopes, statement, loop, rules }
+  return { scopes, firstKind, statement, loop, rules }
 }
 
 export function suggestions(text, caret, manual = false) {
@@ -42,7 +51,7 @@ export function suggestions(text, caret, manual = false) {
   const before = text.slice(0, start)
   const { mode } = scanLine(before.slice(before.lastIndexOf('\n') + 1))
   if (mode !== 'code' && mode !== 'expression') return []
-  const { scopes, statement: s, loop, rules } = context(before)
+  const { scopes, firstKind, statement: s, loop, rules } = context(before)
   const first = s[0], last = s.at(-1)
   const options = new Map()
   function add(names, label) {
@@ -65,7 +74,9 @@ export function suggestions(text, caret, manual = false) {
     if (rules) keywords('rule')
     if (loop) keywords('break', 'continue')
     keywords('elif', 'else')
-  } else if (last === '}') keywords('elif', 'else')
+    variables()
+  } else if (firstKind === 'identifier' && s.length === 1) keywords('is')
+  else if (last === '}') keywords('elif', 'else')
   else if (last === 'else') keywords('if')
   else if (last === 'then') keywords('run')
   else if (first === 'rule') {

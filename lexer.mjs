@@ -1,9 +1,9 @@
-import { identifier } from './unicode16.mjs?v=0.2.5'
+import { identifier } from './unicode16.mjs?v=0.2.7'
 
 export const types = ['int', 'float', 'bool', 'string']
 export const builtins = new Set(['print', 'ask', 'valueof', 'typeof', 'settype'])
 const keywords = new Set([
-  'rule', 'make', 'type', 'set', 'to', 'undefined', 'true', 'false',
+  'rule', 'make', 'is', 'type', 'set', 'to', 'undefined', 'true', 'false',
   'if', 'then', 'run', 'else', 'elif', 'repeat', 'rep', 'times', 'break', 'continue', 'and', 'or',
   ...builtins, ...types,
 ])

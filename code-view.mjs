@@ -1,4 +1,4 @@
-import { setupCompletion } from './completion.mjs?v=0.2.6'
+import { setupCompletion } from './completion.mjs?v=0.2.7'
 import { checkCode, cancelCheck } from './worker-client.mjs'
 import { enableEditorShortcuts } from './editor.mjs'
 import { setupEditTools } from './edit-tools.mjs'

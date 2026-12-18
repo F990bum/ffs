@@ -1,4 +1,4 @@
-import { FFSError } from './parser.mjs?v=0.2.5'
+import { FFSError } from './parser.mjs?v=0.2.7'
 
 const minimum = -2147483648
 const maximum = 2147483647

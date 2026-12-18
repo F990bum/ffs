@@ -1,5 +1,5 @@
-import { FFSError, run, utf8Size } from './interpreter.mjs?v=0.2.5'
-import { formatValue } from './numbers.mjs?v=0.2.5'
+import { FFSError, run, utf8Size } from './interpreter.mjs?v=0.2.7'
+import { formatValue } from './numbers.mjs?v=0.2.7'
 
 // Only bounded previews cross the worker boundary, even for multi-megabyte strings.
 export const consoleLimit = 100000

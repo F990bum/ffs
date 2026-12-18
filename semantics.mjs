@@ -1,6 +1,6 @@
-import { FFSError, comparisons, logical } from './parser.mjs?v=0.2.5'
-import { types } from './lexer.mjs?v=0.2.5'
-import { numericTypes } from './numbers.mjs?v=0.2.5'
+import { FFSError, comparisons, logical } from './parser.mjs?v=0.2.7'
+import { types } from './lexer.mjs?v=0.2.7'
+import { numericTypes } from './numbers.mjs?v=0.2.7'
 
 export const location = node => node.token ?? node
 
@@ -10,7 +10,7 @@ export function typeError(token, phase, message) {
 
 export function checkName(bindings, name, phase) {
   if (!bindings.has(name.value)) {
-    throw new FFSError('NameError', '선언되지 않은 변수 ' + name.value + '입니다. 이름을 확인하거나 먼저 make로 선언하세요.', name, phase)
+    throw new FFSError('NameError', '선언되지 않은 변수 ' + name.value + '입니다. 이름을 확인하거나 먼저 값을 대입하거나 make로 선언하세요.', name, phase)
   }
   return bindings.get(name.value)
 }
@@ -97,7 +97,9 @@ function bind(statements, names = new Map()) {
   const locals = []
   for (const statement of statements) {
     const { kind, name, expression, args, arms, body } = statement
-    if (kind === 'make') {
+    // A first assignment binds a local only after resolving its right-hand side.
+    if (kind === 'make' || (kind === 'set' && !names.has(name.value))) {
+      statement.declares = true
       if (names.has(name.value)) {
         throw new FFSError('RedeclarationError', '이미 선언된 변수입니다.', name, 'compile')
       }

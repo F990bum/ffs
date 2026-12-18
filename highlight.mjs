@@ -42,8 +42,8 @@ export function* highlight(text) {
       } else if (kind === ')' || kind === 'insert-close') {
         style = depth ? 'bracket-' + (blocks + --depth) % 3 : 'unmatched'
       } else {
-        if (kind === 'identifier' && previous === 'make') declared.add(value)
         const next = tokens[i + 1]?.kind === 'space' ? tokens[i + 2] : tokens[i + 1]
+        if (kind === 'identifier' && (previous === 'make' || previous === 'set' || next?.kind === 'is')) declared.add(value)
         // An isolated word being typed is plain text until it has a variable context.
         if (kind !== 'identifier' || first !== 'identifier' || declared.has(value)) {
           style = color(part, first === 'rule', next?.kind === '(')

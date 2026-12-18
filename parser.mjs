@@ -1,4 +1,4 @@
-import { scanLine, types } from './lexer.mjs?v=0.2.5'
+import { scanLine, types } from './lexer.mjs?v=0.2.7'
 
 export class FFSError extends Error {
   constructor(name, message, location, phase = 'runtime') {
@@ -173,6 +173,13 @@ class Parser {
     const token = this.take()
     const kind = token.kind
     switch (kind) {
+      case 'identifier': {
+        if (token.value === 'setclass' && this.next.kind === '(') {
+          syntax(token, '개정 05에서는 settype(변수명, 자료형)을 사용하세요.')
+        }
+        this.expect('is', '변수명 뒤에 is가 필요합니다.')
+        return { token, kind: 'set', name: token, expression: this.expression() }
+      }
       case 'make':
       case 'set': {
         const name = this.expect('identifier', '변수명이 필요합니다.')
@@ -227,9 +234,6 @@ class Parser {
       case 'rule':
         throw new FFSError('RuleError', '실행 규칙은 파일 맨 앞에만 쓸 수 있습니다.', token, 'compile')
       default:
-        if (token.value === 'setclass' && this.next.kind === '(') {
-          syntax(token, '개정 04에서는 settype(변수명, 자료형)을 사용하세요.')
-        }
         syntax(token, '문장이 필요합니다. 키워드와 중괄호 위치를 확인하세요.')
     }
   }

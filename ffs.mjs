@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
-import { decodeSource } from './parser.mjs?v=0.2.5'
-import { compile, FFSError, run, utf8Size } from './interpreter.mjs?v=0.2.5'
+import { decodeSource } from './parser.mjs?v=0.2.7'
+import { compile, FFSError, run, utf8Size } from './interpreter.mjs?v=0.2.7'
 
 async function write(text) {
   if (!process.stdout.write(text)) await once(process.stdout, 'drain')

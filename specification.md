@@ -1,10 +1,10 @@
 # FFS v0.2 문법
 
-[플레이그라운드](https://ffs.f990.uk/)에서 **예제**를 고르고 실행하세요. 아래 내용은 [한국어 명세 개정 초안 04](https://docs.google.com/document/d/1RTzsLp8aXUdnYsdu_kWI-kFSkA0VOIqbPzdyL185yuw/edit?usp=sharing)를 기준으로 한 사용 안내입니다.
+[플레이그라운드](https://ffs.f990.uk/)에서 **예제**를 고르고 실행하세요. 아래 내용은 [한국어 명세 개정 초안 05](https://docs.google.com/document/d/1RTzsLp8aXUdnYsdu_kWI-kFSkA0VOIqbPzdyL185yuw/edit?usp=sharing)를 기준으로 한 사용 안내입니다.
 
 ```ffs
 make 영업중 type bool set 1
-make 가격 set 1500
+가격 is 1500
 if 영업중 {
     make 수량 type int set ask("주문 수량: ")
     if 수량 > 0 {
@@ -32,6 +32,8 @@ make price set 1500 type float
 print(valueof(b), price)  # 세 개 1500.0
 ```
 
+- `이름 is 식`과 `set 이름 to 식`은 보이는 변수가 있으면 갱신하고 없으면 현재 범위에 만듭니다. 첫 대입에서 `a is a + 1`처럼 아직 없는 변수를 읽으면 `NameError`가 납니다. 비교에는 `==`를 사용합니다.
+- 이미 보이는 이름을 `make`로 다시 선언하면 `RedeclarationError`가 납니다.
 - `make 이름 [type 자료형] [set 식]`으로 선언합니다. `type`과 `set`의 순서를 바꿀 수 있습니다.
 - `set 이름 [type 자료형] [to] 식`으로 대입합니다. 자료형을 식 뒤에 써도 됩니다. 우변을 한 번 평가하고 검사에 성공하면 값을 저장합니다.
 - `type`은 이번 대입에 적용합니다. 초기값 없이 선언한 형은 첫 대입에 적용하며, 첫 대입에 형을 명시하면 그 형이 우선합니다.
@@ -95,16 +97,16 @@ print(x != 0 and 100 / x > 5)
 `repeat 1 {}`은 한 번 실행합니다. 0회는 건너뛰고 음수는 `DomainError`입니다. 조건 반복에서는 다시 검사한 값도 논리값이어야 합니다.
 
 ```ffs
-make n set 0
+n is 0
 repeat n < 10 {
-    set n n + 1
+    n is n + 1
     if n % 2 == 0 { continue }
     if n > 5 { break }
     print(f"홀수: {n}")
 }
 ```
 
-`continue`는 다음 회차로 넘어가고 `break`는 가장 안쪽 반복을 종료합니다. 블록에 들어갈 때마다 지역 변수가 새로 만들어지며 블록을 벗어나면 사라집니다. 바깥 변수의 값은 `set`으로 바꾸고, 새 변수는 다른 이름으로 선언하세요.
+`continue`는 다음 회차로 넘어가고 `break`는 가장 안쪽 반복을 종료합니다. 블록에 들어갈 때마다 지역 변수가 새로 만들어지며 블록을 벗어나면 사라집니다. 바깥 변수의 값은 `is` 또는 `set`으로 바꾸고, 새 변수는 다른 이름으로 선언하세요.
 
 ## 수치 계산과 출력
 
@@ -142,4 +144,4 @@ print(f"두 배는 {a * 2}")    # 두 배는 14
 
 ## v0.1에서 옮기기
 
-`bool true false if then run else elif repeat rep times break continue and or settype`는 v0.2 예약어입니다. 기존 변수명이 겹치면 바꿔 주세요. `ask()`가 읽은 `true`와 `false`를 문자열로 유지하려면 직접 대입할 때 `type string`을 지정하세요.
+`is bool true false if then run else elif repeat rep times break continue and or settype`는 v0.2 예약어입니다. 기존 변수명이 겹치면 바꿔 주세요. `ask()`가 읽은 `true`와 `false`를 문자열로 유지하려면 직접 대입할 때 `type string`을 지정하세요.
